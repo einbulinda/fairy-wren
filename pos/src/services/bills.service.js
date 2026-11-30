@@ -34,6 +34,16 @@ export const BillsService = {
     }, signal);
   },
 
+  // GET /bills/open-summary?from&to → bills still open: carried forward / opened in range
+  async openSummary(params = {}) {
+    try {
+      const { data } = await api.get(`${BASE_PATH}/open-summary`, { params });
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error fetching open bills.");
+    }
+  },
+
   // GET /bills/:id - with request deduplication
   async getById(billId, signal) {
     const cacheKey = generateCacheKey("GET", `${BASE_PATH}/${billId}`);
@@ -73,9 +83,12 @@ export const BillsService = {
   },
 
   // DELETE /bills/:id - no deduplication
-  async void(billId, signal) {
+  async void(billId, signal, reason) {
     try {
-      const { data } = await api.delete(`${BASE_PATH}/${billId}`, { signal });
+      const { data } = await api.delete(`${BASE_PATH}/${billId}`, {
+        signal,
+        ...(reason ? { data: { reason } } : {}),
+      });
       return data?.data ?? data;
     } catch (error) {
       throw normalizeError(error, "Error voiding bill.");

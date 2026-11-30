@@ -283,6 +283,33 @@ exports.insertRoundItems = async (items) => {
 
 /* ---------- Stats ---------- */
 
+/**
+ * Every bill still open (open / awaiting confirmation), with its totals, the
+ * EAT calendar day it was opened, and its latest M-Pesa prompt. The service
+ * splits them into carried forward / in range / after range.
+ */
+exports.listOpenBillsWithTotals = async () => {
+  const { rows } = await pool.query(
+    `SELECT b.id, b.invoice_number, b.customer_name, b.status, b.created_at,
+            to_char(b.created_at AT TIME ZONE 'Africa/Nairobi', 'YYYY-MM-DD') AS bill_date,
+            bt.created_by_name, bt.total, bt.amount_paid, bt.pending_amount,
+            bt.balance_due, bt.payable_amount,
+            stk.status AS stk_status, stk.created_at AS stk_at
+     FROM bills b
+     JOIN bill_totals bt ON bt.bill_id = b.id
+     LEFT JOIN LATERAL (
+        SELECT r.status, r.created_at
+        FROM mpesa_stk_requests r
+        WHERE r.bill_id = b.id
+        ORDER BY r.created_at DESC
+        LIMIT 1
+     ) stk ON true
+     WHERE b.status IN ('open', 'awaiting_confirmation')
+     ORDER BY b.created_at DESC`,
+  );
+  return rows;
+};
+
 exports.listBillsByUser = async (userId, startDate, endDate) => {
   try {
     const sql = `

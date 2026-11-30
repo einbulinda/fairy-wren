@@ -78,6 +78,7 @@ const ERROR_MAP = {
   FAILED_TO_CREATE_BILL: { status: 500, message: "Failed to create bill" },
   FAILED_TO_FETCH_BILLS: { status: 500, message: "Failed to fetch bills" },
   INVALID_BILL_STATUS: { status: 400, message: "Invalid bill status" },
+  INVALID_DATE_RANGE: { status: 400, message: "Choose a valid date range" },
   FAILED_TO_UPDATE_BILL: { status: 500, message: "Failed to update bill" },
 
   // ===== ITEM EXCHANGE =====

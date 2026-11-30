@@ -92,7 +92,7 @@ exports.updateStatus = async (id, payload, context) => {
   return data;
 };
 
-exports.voidBill = async (id, context) => {
+exports.voidBill = async (id, context, reason) => {
   /**
    * Reverse inventory movements and journal entries posted at round submission,
    * then mark bill as void.
@@ -130,6 +130,8 @@ exports.voidBill = async (id, context) => {
     action: "BILL_VOIDED",
     performed_by: context.userId,
     correlation_id: context.correlationId,
+    // Why (Open Bills page asks for it); optional for the sale screen's void.
+    metadata: reason ? { reason: String(reason).trim().slice(0, 300) } : undefined,
   });
 
   return { id, status: "void" };
@@ -295,6 +297,69 @@ const getDateRange = (period) => {
     59,
   );
   return { startDate: start.toISOString(), endDate: end.toISOString() };
+};
+
+/* ======================================================
+   OPEN BILLS FOR A DATE RANGE (POS "Open Bills" report)
+   ====================================================== */
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const todayEAT = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+
+const openBillDto = (b) => ({
+  id: b.id,
+  invoiceNumber: b.invoice_number,
+  customerName: b.customer_name,
+  status: b.status,
+  createdAt: b.created_at,
+  billDate: b.bill_date,
+  servedBy: b.created_by_name,
+  total: r2(b.total),
+  paid: r2(b.amount_paid),
+  pending: r2(b.pending_amount),
+  balance: r2(b.balance_due),
+  payable: r2(b.payable_amount),
+  lastPrompt: b.stk_status ? { status: b.stk_status, at: b.stk_at } : null,
+});
+
+const sumBills = (list) => ({
+  count: list.length,
+  total: r2(list.reduce((s, b) => s + b.total, 0)),
+  paid: r2(list.reduce((s, b) => s + b.paid, 0)),
+  pending: r2(list.reduce((s, b) => s + b.pending, 0)),
+  balance: r2(list.reduce((s, b) => s + b.balance, 0)),
+});
+
+/**
+ * Bills still open today, for the range from..to (EAT calendar days):
+ *  - carriedForward: opened before `from` and still open
+ *  - inRange: opened from `from` to `to` and still open
+ *  - after `to` (when the range ends before today): totals only
+ * Amounts are what each bill still owes now.
+ */
+exports.getOpenBillsSummary = async (query = {}) => {
+  const to = query.to || todayEAT();
+  const from = query.from || to;
+  if (!DATE_RE.test(from) || !DATE_RE.test(to) || from > to) {
+    const err = new Error("INVALID_DATE_RANGE");
+    err.details = ["from and to must be dates (YYYY-MM-DD) with from on or before to"];
+    throw err;
+  }
+
+  const bills = (await repo.listOpenBillsWithTotals()).map(openBillDto);
+  const carriedForward = bills.filter((b) => b.billDate < from);
+  const inRange = bills.filter((b) => b.billDate >= from && b.billDate <= to);
+  const afterRange = bills.filter((b) => b.billDate > to);
+
+  return {
+    from,
+    to,
+    carriedForward: { ...sumBills(carriedForward), bills: carriedForward },
+    inRange: { ...sumBills(inRange), bills: inRange },
+    afterRange: sumBills(afterRange),
+    totals: sumBills([...carriedForward, ...inRange]),
+  };
 };
 
 exports.getMyStats = async (userId, period = "month") => {

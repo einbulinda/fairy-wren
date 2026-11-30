@@ -53,8 +53,16 @@ exports.updateBillStatus = async (req, res, next) => {
 exports.voidBill = async (req, res, next) => {
   const { id: userId } = req.user;
   try {
-    await service.voidBill(req.params.id, buildContext(req));
+    await service.voidBill(req.params.id, buildContext(req), req.body?.reason);
     res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getOpenBillsSummary = async (req, res, next) => {
+  try {
+    respond(res, 200, await service.getOpenBillsSummary(req.query));
   } catch (err) {
     next(err);
   }
