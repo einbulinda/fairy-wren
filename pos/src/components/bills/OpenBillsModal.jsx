@@ -1,9 +1,24 @@
 import { useState, useMemo } from "react";
 import { X, Search } from "lucide-react";
 import { calculateBillPaymentInfo } from "../../utils/calculations";
+import { formatCurrency, titleCase } from "@/utils/common";
 
-const OpenBillsModal = ({ bills, onSelectBill, onClose, title }) => {
+/**
+ * @param {object[]} props.bills
+ * @param {string}  [props.mineUserId]  when set, an All / Mine switch shows only bills this user opened
+ */
+const OpenBillsModal = ({ bills: allBills, onSelectBill, onClose, title, mineUserId }) => {
   const [search, setSearch] = useState("");
+  const [onlyMine, setOnlyMine] = useState(false);
+
+  const mineCount = useMemo(
+    () => (mineUserId ? allBills.filter((b) => b.created_by_user?.id === mineUserId).length : 0),
+    [allBills, mineUserId],
+  );
+  const bills = useMemo(
+    () => (onlyMine && mineUserId ? allBills.filter((b) => b.created_by_user?.id === mineUserId) : allBills),
+    [allBills, onlyMine, mineUserId],
+  );
 
   const filtered = useMemo(() => {
     if (!search.trim()) return bills;
@@ -44,18 +59,32 @@ const OpenBillsModal = ({ bills, onSelectBill, onClose, title }) => {
         <div className="flex justify-between items-center p-6 border-b border-purple-500/20 shrink-0">
           <div>
             <h3 className="text-2xl font-bold bg-linear-to-r from-pink-400 to-purple-400 bg-clip-text text-transparent">
-              {title || "Open Bills"} ({bills.length})
+              {onlyMine ? "My Open Bills" : title || "Open Bills"} ({bills.length})
             </h3>
+            {mineUserId && (
+              <div className="mt-2 inline-flex rounded-lg bg-gray-800/80 p-0.5 text-xs font-semibold">
+                {[
+                  [false, `All (${allBills.length})`],
+                  [true, `Mine (${mineCount})`],
+                ].map(([mine, label]) => (
+                  <button
+                    key={label}
+                    onClick={() => setOnlyMine(mine)}
+                    className={`px-3 py-1 rounded-md transition-colors ${
+                      onlyMine === mine ? "bg-purple-600 text-white" : "text-gray-400 hover:text-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             {bills.length > 0 && (
               <>
                 <p className="text-sm text-gray-400 mt-1">
                   Outstanding:{" "}
                   <span className="text-pink-400 font-semibold">
-                    KSh.{" "}
-                    {totalValue.toLocaleString("en-KE", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
+                    {formatCurrency(totalValue)}
                   </span>
                 </p>
                 <p className="text-xs text-gray-500 mt-0.5">{dateRange}</p>
@@ -108,7 +137,7 @@ const OpenBillsModal = ({ bills, onSelectBill, onClose, title }) => {
                   {/* Left side - Bill info */}
                   <div className="flex-1 min-w-0">
                     <h4 className="text-base sm:text-lg font-bold text-white truncate">
-                      {bill.customer_name}
+                      {titleCase(bill.customer_name)}
                     </h4>
                     {bill.customer_account && (
                       <span className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 bg-purple-500/20 text-purple-300 rounded-full text-xs font-medium">
@@ -130,7 +159,7 @@ const OpenBillsModal = ({ bills, onSelectBill, onClose, title }) => {
                     </p>
                     {hasPartialPayment && (
                       <p className="text-xs text-gray-500 mt-1">
-                        Bill: KSh. {total.toFixed(2)} · Paid: <span className="text-emerald-400">KSh. {amountPaid.toFixed(2)}</span>
+                        Bill: {formatCurrency(total)} · Paid: <span className="text-emerald-400">{formatCurrency(amountPaid)}</span>
                       </p>
                     )}
                   </div>
@@ -141,7 +170,7 @@ const OpenBillsModal = ({ bills, onSelectBill, onClose, title }) => {
                       Open
                     </div>
                     <div className="text-lg sm:text-xl font-bold text-pink-500 whitespace-nowrap">
-                      KSh. {balanceDue.toFixed(2)}
+                      {formatCurrency(balanceDue)}
                     </div>
                     {hasPartialPayment && (
                       <p className="text-xs text-amber-400 mt-0.5">outstanding</p>

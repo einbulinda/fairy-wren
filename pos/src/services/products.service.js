@@ -13,6 +13,16 @@ export const ProductsService = {
     }
   },
 
+  // GET /products/top-sellers → { days, items: [{ productId, quantity }] }, best first
+  async topSellers() {
+    try {
+      const { data } = await api.get(`${BASE_PATH}/top-sellers`);
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error fetching top sellers.");
+    }
+  },
+
   async getById(productId) {
     try {
       const { data } = await api.get(`${BASE_PATH}/${productId}`);

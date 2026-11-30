@@ -12,6 +12,8 @@ const imgUpload = multer({
 });
 
 router.get("/", controller.listProducts);
+// POS "Top Sellers" category (before /:productId)
+router.get("/top-sellers", controller.getTopSellers);
 router.post("/", requirePermission("manage_products"), controller.createProduct);
 
 // Sub-resource routes must come before /:productId

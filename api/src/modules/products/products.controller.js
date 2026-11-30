@@ -127,3 +127,12 @@ exports.getProductInsights = async (req, res, next) => {
     next(err);
   }
 };
+
+exports.getTopSellers = async (req, res, next) => {
+  try {
+    res.set("Cache-Control", "private, max-age=300");
+    respond(res, 200, await service.getTopSellers());
+  } catch (err) {
+    next(err);
+  }
+};

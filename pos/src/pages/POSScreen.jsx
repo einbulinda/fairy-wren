@@ -12,9 +12,9 @@ import {
   Grid as GridIcon,
   AlertTriangle,
   RefreshCw,
-  User,
   Receipt,
   ChevronUp,
+  Flame,
 } from "lucide-react";
 import LoadingSpinner from "../components/shared/LoadingSpinner";
 import {
@@ -26,6 +26,8 @@ import ReceiptModal from "../components/shared/ReceiptModal";
 import { BillsService } from "../services/bills.service";
 import OpenBillsModal from "../components/bills/OpenBillsModal";
 import ProductGrid from "../components/products/ProductGrid";
+import QuantityPad from "../components/pos/QuantityPad";
+import { ProductsService } from "../services/products.service";
 import PaymentModal from "../components/pos/PaymentModal";
 import CurrentBill from "../components/bills/CurrentBill";
 import ConfirmPaymentsView from "../components/pos/ConfirmPaymentsView";
@@ -34,6 +36,7 @@ import ExchangeModal from "../components/bills/ExchangeModal";
 import CustomerBillsView from "../components/bills/CustomerBillsView";
 import { submitBillPayments } from "@/utils/mpesa";
 import { mpesaErrorMessage } from "@/services/mpesa.service";
+import { formatCurrency, titleCase } from "@/utils/common";
 
 // subView: "sale" | "customer-bills" | "confirm-payments"
 const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
@@ -62,9 +65,11 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     () => bills.filter((b) => b.status === "open"),
     [bills],
   );
-  const myOpenBills = useMemo(
-    () => openBills.filter((b) => b.created_by_user?.id === user?.id),
-    [openBills, user?.id],
+  // Open bills older than a week: flagged on the Open Bills tile.
+  const [weekAgo] = useState(() => Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const oldOpenCount = useMemo(
+    () => openBills.filter((b) => new Date(b.created_at).getTime() < weekAgo).length,
+    [openBills, weekAgo],
   );
   const confirmPaidBills = useMemo(
     () => bills.filter((b) => b.status === "awaiting_confirmation"),
@@ -79,6 +84,9 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
+  // "Top Sellers" category: [{ productId, quantity }] best first, and the window it covers
+  const [topSellers, setTopSellers] = useState({ days: 7, items: [] });
+  const [qtyPad, setQtyPad] = useState(null); // { product, mode: "add"|"set", inRound, initial }
 
   // Bill peek/expand sheet state
   const [billSheetExpanded, setBillSheetExpanded] = useState(false);
@@ -95,7 +103,6 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
   const [isCreatingBill, setIsCreatingBill] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
-  const [showMyBillsModal, setShowMyBillsModal] = useState(false);
   const [showVoidConfirm, setShowVoidConfirm] = useState(false);
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
   const [showExchangeModal, setShowExchangeModal] = useState(false);
@@ -110,17 +117,31 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     setBillSheetExpanded(false);
   }, [activeBill?.id]);
 
+  // Top sellers: loaded once, and again on Refresh. A failure just hides the category.
+  const loadTopSellers = useCallback(async () => {
+    try {
+      const data = await ProductsService.topSellers();
+      if (data?.items) setTopSellers(data);
+    } catch {
+      /* keep what we have */
+    }
+  }, []);
+
+  useEffect(() => {
+    loadTopSellers();
+  }, [loadTopSellers]);
+
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await Promise.all([reloadBills(), refetchProducts()]);
+      await Promise.all([reloadBills(), refetchProducts(), loadTopSellers()]);
       toast.success("Refreshed");
     } catch {
       toast.error("Failed to refresh");
     } finally {
       setRefreshing(false);
     }
-  }, [reloadBills, refetchProducts]);
+  }, [reloadBills, refetchProducts, loadTopSellers]);
 
   const getCurrentRoundQuantity = useCallback(
     (productId) => currentRoundItems.find((i) => i.id === productId)?.quantity || 0,
@@ -148,16 +169,25 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     }, {});
   }, [currentRoundItems, activeBill, products, getCurrentRoundQuantity]);
 
+  const topRank = useMemo(
+    () => new Map(topSellers.items.map((t, i) => [t.productId, i])),
+    [topSellers],
+  );
+
   const filteredProducts = useMemo(() => {
     let filtered = products.filter((p) => !p.track_inventory || p.current_stock > 0);
-    if (selectedCategory !== "all")
+    if (selectedCategory === "top")
+      filtered = filtered
+        .filter((p) => topRank.has(p.id))
+        .sort((a, b) => topRank.get(a.id) - topRank.get(b.id));
+    else if (selectedCategory !== "all")
       filtered = filtered.filter((p) => p.category_id === selectedCategory);
     if (debouncedSearchTerm)
       filtered = filtered.filter((p) =>
         p.name.toLowerCase().includes(debouncedSearchTerm.toLowerCase()),
       );
     return filtered;
-  }, [products, selectedCategory, debouncedSearchTerm]);
+  }, [products, selectedCategory, debouncedSearchTerm, topRank]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearchTerm(searchTerm), 300);
@@ -180,7 +210,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       setActiveBill(newBill);
       setCurrentRoundItems([]);
       setShowNewBillModal(false);
-      toast.success(`Bill created for ${newBill.customer_name}`);
+      toast.success(`Bill created for ${titleCase(newBill.customer_name)}`);
       await reloadBills();
     } catch (error) {
       toast.error("Failed to create bill");
@@ -194,25 +224,25 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     setActiveBill(bill);
     setCurrentRoundItems([]);
     setShowOpenBillsModal(false);
-    toast.success(`Switched to ${bill.customer_name}'s bill`);
+    toast.success(`Switched to ${titleCase(bill.customer_name)}'s bill`);
   };
 
   const handleJumpToBill = useCallback((bill) => {
     setActiveBill(bill);
     setCurrentRoundItems([]);
     onSwitchToSale?.();
-    toast.success(`Opened ${bill.customer_name}'s bill`);
+    toast.success(`Opened ${titleCase(bill.customer_name)}'s bill`);
   }, [onSwitchToSale]);
 
   const handleAddProduct = useCallback(
-    (product) => {
+    (product, qty = 1) => {
       if (!activeBill) {
         toast.error("Please start or select an open bill first");
         return;
       }
       if (typeof product.current_stock === "number" && product.current_stock >= 0) {
         const inRound = getCurrentRoundQuantity(product.id);
-        if (inRound + 1 > product.current_stock) {
+        if (inRound + qty > product.current_stock) {
           toast.error(
             `Only ${product.current_stock} unit${product.current_stock === 1 ? "" : "s"} of "${product.name}" available.`,
             { duration: 4000 },
@@ -224,13 +254,13 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       if (existing) {
         setCurrentRoundItems(
           currentRoundItems.map((item) =>
-            item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item,
+            item.id === product.id ? { ...item, quantity: item.quantity + qty } : item,
           ),
         );
       } else {
         setCurrentRoundItems([
           ...currentRoundItems,
-          { id: product.id, productName: product.name, price: product.price, quantity: 1 },
+          { id: product.id, productName: product.name, price: product.price, quantity: qty },
         ]);
       }
     },
@@ -262,6 +292,36 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       );
     },
     [products, getCurrentRoundQuantity],
+  );
+
+  // Quick quantity pad: from a product tile (add N) or a round line (set to N).
+  const openQtyForProduct = useCallback(
+    (product) => {
+      if (!activeBill) {
+        toast.error("Please start or select an open bill first");
+        return;
+      }
+      setQtyPad({ product, mode: "add", inRound: getCurrentRoundQuantity(product.id) });
+    },
+    [activeBill, getCurrentRoundQuantity],
+  );
+
+  const openQtyForItem = useCallback(
+    (item) => {
+      const product = products.find((p) => p.id === item.id) || { name: item.productName, price: item.price };
+      setQtyPad({ product: { ...product, id: item.id }, mode: "set", inRound: item.quantity, initial: item.quantity });
+    },
+    [products],
+  );
+
+  const confirmQtyPad = useCallback(
+    (qty) => {
+      if (!qtyPad) return;
+      if (qtyPad.mode === "add") handleAddProduct(qtyPad.product, qty);
+      else handleUpdateQuantity(qtyPad.product.id, qty - getCurrentRoundQuantity(qtyPad.product.id));
+      setQtyPad(null);
+    },
+    [qtyPad, handleAddProduct, handleUpdateQuantity, getCurrentRoundQuantity],
   );
 
   const handleRemoveItem = useCallback(
@@ -339,7 +399,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     if (!activeBill) return;
     try {
       await voidBill(activeBill.id);
-      toast.success(`Bill for ${activeBill.customer_name} has been voided`);
+      toast.success(`Bill for ${titleCase(activeBill.customer_name)} has been voided`);
       await reloadBills();
       setActiveBill(null);
       setCurrentRoundItems([]);
@@ -381,12 +441,12 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       const { balanceDue } = calculateBillPaymentInfo(fresh);
       const paid = Number(prompt.paidAmount ?? prompt.amount).toLocaleString();
       if (balanceDue <= 0.01) {
-        toast.success(`M-Pesa KSh ${paid} received. Bill fully paid.`);
+        toast.success(`M-Pesa ${formatCurrency(paid)} received. Bill fully paid.`);
         setShowPaymentModal(false);
         setActiveBill(null);
         setCurrentRoundItems([]);
       } else {
-        toast.success(`M-Pesa KSh ${paid} received. Remaining KSh ${balanceDue.toLocaleString()}`);
+        toast.success(`M-Pesa ${formatCurrency(paid)} received. Remaining ${formatCurrency(balanceDue)}`);
         setActiveBill(fresh);
       }
     } catch {
@@ -402,7 +462,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       // cash / manual lines go through the usual /payments flow.
       const { balanceDue, onlyIpn } = await submitBillPayments(bill, paymentLines);
       if (balanceDue > 0) {
-        toast.success(`Partial payment recorded. Remaining: KSh ${balanceDue.toLocaleString()}`);
+        toast.success(`Partial payment recorded. Remaining: ${formatCurrency(balanceDue)}`);
       } else {
         toast.success(
           canAccessConfirm || onlyIpn ? "Payment processed successfully." : "Payment processed. Awaiting Confirmation.",
@@ -432,7 +492,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     try {
       const { data } = await PaymentService.process({ billId: bill.id, payments: [] });
       if (data?.balance_due > 0) {
-        toast.success(`Payments confirmed. Remaining: KSh ${data.balance_due.toLocaleString()}`);
+        toast.success(`Payments confirmed. Remaining: ${formatCurrency(data.balance_due)}`);
       } else {
         toast.success("Payments confirmed and bill completed.");
       }
@@ -450,10 +510,10 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
   return (
     <div className="h-full flex flex-col">
 
-      {/* ── Action bar (sale view only) ── */}
-      {/* order-last on mobile → sticks to bottom; lg:order-first → back to top on desktop */}
+      {/* ── Action bar (sale view, phones/tablets only; on desktop these are tiles in the left panel) ── */}
+      {/* order-last → sticks to the bottom */}
       {subView === "sale" && (
-        <div className="shrink-0 order-last lg:order-first bg-gray-900/95 lg:bg-gray-900/40 backdrop-blur-md border-t border-purple-500/20 lg:border-t-0 lg:border-b">
+        <div className="lg:hidden shrink-0 order-last bg-gray-900/95 backdrop-blur-md border-t border-purple-500/20">
 
           {/* ── Mobile: native-style icon tab bar ── */}
           <div className="lg:hidden flex divide-x divide-gray-700/40">
@@ -486,22 +546,6 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
               <span className="text-[10px] font-semibold text-blue-400 tracking-wide">Bills</span>
             </button>
 
-            {/* Mine */}
-            <button
-              onClick={() => setShowMyBillsModal(true)}
-              className="flex-1 flex flex-col items-center justify-center gap-1 py-3 active:bg-gray-800/70 transition-colors"
-            >
-              <div className="relative">
-                <User size={22} className="text-purple-400" />
-                {myOpenBills.length > 0 && (
-                  <span className="absolute -top-1.5 -right-2 bg-purple-500 text-white text-[9px] font-bold rounded-full min-w-[15px] h-[15px] flex items-center justify-center px-0.5 leading-none">
-                    {myOpenBills.length > 99 ? "99+" : myOpenBills.length}
-                  </span>
-                )}
-              </div>
-              <span className="text-[10px] font-semibold text-purple-400 tracking-wide">Mine</span>
-            </button>
-
             {/* Refresh */}
             <button
               onClick={handleRefresh}
@@ -513,38 +557,6 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
             </button>
           </div>
 
-          {/* ── Desktop: text button row ── */}
-          <div className="hidden lg:flex gap-2 px-3 py-2">
-            <button
-              onClick={handleStartNewBill}
-              disabled={isCreatingBill}
-              className="flex-none px-4 py-2.5 bg-linear-to-r from-green-600 to-emerald-600 active:from-green-700 active:to-emerald-700 rounded-lg font-semibold transition-all flex items-center gap-2 text-sm shadow-lg shadow-green-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              {isCreatingBill
-                ? <><div className="w-4 h-4 border-2 border-gray-300 border-t-white rounded-full animate-spin" />Creating...</>
-                : <><Plus size={18} />New Bill</>
-              }
-            </button>
-            <button
-              onClick={() => setShowOpenBillsModal(true)}
-              className="flex-1 px-3 py-2.5 bg-linear-to-r from-blue-600 to-indigo-600 active:from-blue-700 active:to-indigo-700 rounded-lg font-semibold transition-all flex items-center justify-center gap-2 text-sm shadow-lg shadow-blue-500/20"
-            >
-              <Receipt size={16} />Open Bills ({openBills.length})
-            </button>
-            <button
-              onClick={() => setShowMyBillsModal(true)}
-              className="flex-none px-3 py-2.5 bg-linear-to-r from-purple-600 to-violet-600 active:from-purple-700 active:to-violet-700 rounded-lg font-semibold transition-all flex items-center justify-center gap-2 text-sm shadow-lg shadow-purple-500/20"
-            >
-              <User size={16} />My Bills ({myOpenBills.length})
-            </button>
-            <button
-              onClick={handleRefresh}
-              disabled={refreshing}
-              className="px-3 py-2.5 bg-gray-700 active:bg-gray-600 rounded-lg transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              <RefreshCw size={18} className={refreshing ? "animate-spin" : ""} />
-            </button>
-          </div>
         </div>
       )}
 
@@ -556,13 +568,69 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
           <div className="h-full flex flex-col lg:flex-row overflow-hidden">
             {/* LEFT: category sidebar (desktop) */}
             <aside className="hidden lg:flex flex-col w-64 xl:w-72 border-r border-purple-500/20 bg-gray-900/20 shrink-0 overflow-hidden">
-              <div className="shrink-0 p-4 border-b border-purple-500/20">
+              {/* Bill tiles */}
+              <div className="shrink-0 p-3 grid grid-cols-2 gap-2 border-b border-purple-500/20">
+                <button
+                  onClick={handleStartNewBill}
+                  disabled={isCreatingBill}
+                  className="h-24 rounded-xl bg-linear-to-br from-green-600 to-emerald-700 hover:from-green-500 hover:to-emerald-600 active:scale-[0.98] shadow-lg shadow-green-500/20 flex flex-col items-center justify-center gap-1.5 font-bold text-white transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {isCreatingBill ? (
+                    <div className="w-8 h-8 border-[3px] border-white/40 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <Plus size={32} strokeWidth={2.5} />
+                  )}
+                  <span className="text-sm">{isCreatingBill ? "Creating…" : "New Bill"}</span>
+                </button>
+                <button
+                  onClick={() => setShowOpenBillsModal(true)}
+                  className="relative h-24 rounded-xl bg-linear-to-br from-blue-600 to-indigo-700 hover:from-blue-500 hover:to-indigo-600 active:scale-[0.98] shadow-lg shadow-blue-500/20 flex flex-col items-center justify-center gap-1.5 font-bold text-white transition-all"
+                >
+                  <Receipt size={oldOpenCount > 0 ? 22 : 28} />
+                  <span className="text-sm leading-tight">Open Bills</span>
+                  {oldOpenCount > 0 && (
+                    <span
+                      className="rounded-md bg-black/25 px-1.5 text-[10px] font-semibold text-white leading-4"
+                      title="Open for more than 7 days"
+                    >
+                      ⚠ {oldOpenCount} over 7 days
+                    </span>
+                  )}
+                  <span className="absolute top-2 right-2 min-w-6 h-6 px-1.5 rounded-full bg-white text-blue-700 text-xs font-extrabold flex items-center justify-center">
+                    {openBills.length > 99 ? "99+" : openBills.length}
+                  </span>
+                </button>
+              </div>
+              <div className="shrink-0 px-4 py-2.5 border-b border-purple-500/20 flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-purple-400 uppercase tracking-wider">
                   Categories
                 </h3>
+                <button
+                  onClick={handleRefresh}
+                  disabled={refreshing}
+                  title="Refresh products and bills"
+                  aria-label="Refresh products and bills"
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
+                </button>
               </div>
               <div className="flex-1 overflow-y-auto p-3 scrollbar-thin scrollbar-thumb-purple-500/20 scrollbar-track-transparent">
                 <div className="grid grid-cols-2 gap-2">
+                  {topSellers.items.length > 0 && (
+                    <button
+                      onClick={() => setSelectedCategory("top")}
+                      title={`Most sold in the last ${topSellers.days} days`}
+                      className={`col-span-2 text-center px-3 py-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-2 font-semibold text-sm ${
+                        selectedCategory === "top"
+                          ? "bg-linear-to-r from-orange-500 to-amber-500 text-white shadow-lg shadow-orange-500/30"
+                          : "bg-orange-500/10 border border-orange-500/40 text-orange-300 hover:text-white hover:bg-orange-500/20"
+                      }`}
+                    >
+                      <Flame size={16} />
+                      <span>Top Sellers</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => setSelectedCategory("all")}
                     className={`col-span-2 text-center px-3 py-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-2 font-medium text-sm ${
@@ -602,6 +670,20 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                   style={{ scrollSnapType: "x mandatory", WebkitOverflowScrolling: "touch" }}
                 >
                   <div className="flex gap-2 min-w-max">
+                    {topSellers.items.length > 0 && (
+                      <button
+                        onClick={() => setSelectedCategory("top")}
+                        style={{ scrollSnapAlign: "start" }}
+                        className={`px-4 py-2 rounded-lg whitespace-nowrap transition-all duration-200 text-sm font-semibold flex items-center gap-2 active:scale-95 ${
+                          selectedCategory === "top"
+                            ? "bg-linear-to-r from-orange-500 to-amber-500 text-white shadow-lg shadow-orange-500/30"
+                            : "bg-orange-500/15 text-orange-300"
+                        }`}
+                      >
+                        <Flame size={14} />
+                        Top Sellers
+                      </button>
+                    )}
                     <button
                       onClick={() => setSelectedCategory("all")}
                       style={{ scrollSnapAlign: "start" }}
@@ -669,6 +751,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                   <ProductGrid
                     products={filteredProducts}
                     onProductClick={handleAddProduct}
+                    onProductQuantity={openQtyForProduct}
                     disabled={!activeBill}
                   />
                 </div>
@@ -710,7 +793,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                         className="flex-1 h-full flex items-center gap-2.5 pr-3 min-w-0"
                       >
                         <span className="flex-1 min-w-0 text-sm font-semibold text-white text-left truncate">
-                          {activeBill.customer_name}
+                          {titleCase(activeBill.customer_name)}
                         </span>
                         {currentRoundItems.length > 0 && (
                           <span className="shrink-0 bg-purple-500 text-white text-[10px] font-bold rounded-full h-5 min-w-5 px-1.5 flex items-center justify-center">
@@ -718,10 +801,10 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                           </span>
                         )}
                         <span className="shrink-0 text-sm font-bold text-pink-400 font-mono">
-                          KSh {(
+                          {formatCurrency((
                             (calculateBillTotals(activeBill)?.subtotal ?? 0) +
                             currentRoundItems.reduce((s, i) => s + i.price * i.quantity, 0)
-                          ).toLocaleString()}
+                          ))}
                         </span>
                         <ChevronUp
                           size={16}
@@ -740,6 +823,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                         currentRoundItems={currentRoundItems}
                         onRemoveItem={handleRemoveItem}
                         onUpdateQuantity={handleUpdateQuantity}
+                  onEditQuantity={openQtyForItem}
                         onAddRound={handleAddRound}
                         onOpenPayment={handleOpenPaymentModal}
                         onVoidBill={handleVoidBill}
@@ -763,6 +847,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                   currentRoundItems={currentRoundItems}
                   onRemoveItem={handleRemoveItem}
                   onUpdateQuantity={handleUpdateQuantity}
+                  onEditQuantity={openQtyForItem}
                   onAddRound={handleAddRound}
                   onOpenPayment={handleOpenPaymentModal}
                   onVoidBill={handleVoidBill}
@@ -794,20 +879,24 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       </div>
 
       {/* ── Modals ── */}
+      {qtyPad && (
+        <QuantityPad
+          key={`${qtyPad.product.id}-${qtyPad.mode}`}
+          product={qtyPad.product}
+          mode={qtyPad.mode}
+          inRound={qtyPad.inRound}
+          initial={qtyPad.initial}
+          onConfirm={confirmQtyPad}
+          onClose={() => setQtyPad(null)}
+        />
+      )}
+
       {showOpenBillsModal && (
         <OpenBillsModal
           bills={openBills}
           onSelectBill={handleSelectOpenBill}
           onClose={() => setShowOpenBillsModal(false)}
-        />
-      )}
-
-      {showMyBillsModal && (
-        <OpenBillsModal
-          bills={myOpenBills}
-          onSelectBill={handleSelectOpenBill}
-          onClose={() => setShowMyBillsModal(false)}
-          title="My Open Bills"
+          mineUserId={user?.id}
         />
       )}
 
@@ -819,7 +908,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
             onClose={() => setShowPaymentModal(false)}
             onSubmitPayments={(lines) => handleProcessPayment(activeBill, lines)}
             billId={activeBill.id}
-            customerName={activeBill.customer_name}
+            customerName={titleCase(activeBill.customer_name)}
             invoiceNumber={activeBill.invoice_number}
             billTotal={paymentInfo.total}
             balanceDue={paymentInfo.balanceDue}
@@ -848,7 +937,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       {showVoidConfirm && activeBill && (
         <ConfirmModal
           title="Void Bill"
-          message={`Are you sure you want to void the bill for ${activeBill.customer_name}? This action cannot be undone.`}
+          message={`Are you sure you want to void the bill for ${titleCase(activeBill.customer_name)}? This action cannot be undone.`}
           confirmLabel="Void Bill"
           cancelLabel="Cancel"
           variant="danger"

@@ -16,6 +16,7 @@ import {
   ArrowLeftRight,
 } from "lucide-react";
 import { useState, useMemo } from "react";
+import { formatCurrency, titleCase } from "@/utils/common";
 import {
   calculateBillTotals,
   calculateBillPaymentInfo,
@@ -28,6 +29,7 @@ const CurrentBill = ({
   onClose,
   onRemoveItem,
   onUpdateQuantity,
+  onEditQuantity,
   onAddRound,
   onOpenPayment,
   onVoidBill,
@@ -101,7 +103,7 @@ const CurrentBill = ({
                 Customer
               </p>
               <p className="text-lg font-bold text-white">
-                {bill.customer_name}
+                {titleCase(bill.customer_name)}
               </p>
               {bill.customer_account && (
                 <p className="text-xs text-purple-400 mt-0.5">
@@ -206,13 +208,11 @@ const CurrentBill = ({
                             )}
                           </div>
                           <div className="text-xs font-mono font-bold text-pink-400">
-                            KSh{" "}
-                            {(round.items || round.round_items || [])
+                            {formatCurrency((round.items || round.round_items || [])
                               .reduce(
                                 (sum, item) => sum + itemLineTotal(item),
                                 0,
-                              )
-                              .toFixed(2)}
+                              ))}
                           </div>
                         </div>
                         <div className="space-y-1">
@@ -236,8 +236,7 @@ const CurrentBill = ({
                                 <span
                                   className={`font-mono ${item.is_return ? "text-red-400" : "text-gray-400"}`}
                                 >
-                                  {item.is_return ? "-" : ""}KSh{" "}
-                                  {(item.price * item.quantity).toFixed(2)}
+                                  {item.is_return ? "-" : ""}{formatCurrency((item.price * item.quantity))}
                                 </span>
                               </div>
                             ),
@@ -292,7 +291,7 @@ const CurrentBill = ({
                             {item.productName}
                           </p>
                           <p className="text-xs text-purple-300">
-                            KSh {Number(item.price).toFixed(2)} each
+                            {formatCurrency(Number(item.price))} each
                           </p>
                         </div>
                         <button
@@ -333,9 +332,20 @@ const CurrentBill = ({
                           >
                             <Minus size={16} />
                           </button>
-                          <span className="text-sm font-bold text-white px-3 min-w-7 text-center">
-                            {item.quantity}
-                          </span>
+                          {onEditQuantity ? (
+                            <button
+                              onClick={() => onEditQuantity(item)}
+                              className="text-sm font-bold text-white px-3 min-w-10 h-9 text-center rounded underline decoration-dotted decoration-purple-400/60 underline-offset-4 hover:bg-purple-500/20"
+                              aria-label={`Change ${item.productName} quantity`}
+                              title="Tap to type a quantity"
+                            >
+                              {item.quantity}
+                            </button>
+                          ) : (
+                            <span className="text-sm font-bold text-white px-3 min-w-7 text-center">
+                              {item.quantity}
+                            </span>
+                          )}
                           <button
                             onClick={() => onUpdateQuantity(item.id, 1)}
                             className="w-9 h-9 flex items-center justify-center rounded hover:bg-purple-500/20 text-purple-300 transition-colors active:scale-90"
@@ -345,7 +355,7 @@ const CurrentBill = ({
                           </button>
                         </div>
                         <span className="font-mono font-bold text-pink-400 text-sm">
-                          KSh {(item.price * item.quantity).toFixed(2)}
+                          {formatCurrency((item.price * item.quantity))}
                         </span>
                       </div>
                     </div>
@@ -373,7 +383,7 @@ const CurrentBill = ({
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-400">Previous Orders:</span>
                   <span className="font-mono font-semibold text-white">
-                    KSh {billTotals.subtotal.toFixed(2)}
+                    {formatCurrency(billTotals.subtotal)}
                   </span>
                 </div>
               )}
@@ -381,7 +391,7 @@ const CurrentBill = ({
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-400">Current Order:</span>
                   <span className="font-mono font-semibold text-white">
-                    KSh {currentRoundTotal.toFixed(2)}
+                    {formatCurrency(currentRoundTotal)}
                   </span>
                 </div>
               )}
@@ -390,8 +400,7 @@ const CurrentBill = ({
                   Total:
                 </span>
                 <span className="text-2xl font-bold bg-linear-to-r from-pink-400 to-purple-400 bg-clip-text text-transparent">
-                  KSh{" "}
-                  {((billTotals?.subtotal || 0) + currentRoundTotal).toFixed(2)}
+                  {formatCurrency(((billTotals?.subtotal || 0) + currentRoundTotal))}
                 </span>
               </div>
 
@@ -404,7 +413,7 @@ const CurrentBill = ({
                       <div className="flex justify-between text-sm">
                         <span className="text-green-400">Paid:</span>
                         <span className="font-mono font-semibold text-green-400">
-                          -KSh {paymentInfo.amountPaid.toLocaleString()}
+                          -{formatCurrency(paymentInfo.amountPaid)}
                         </span>
                       </div>
                     )}
@@ -412,7 +421,7 @@ const CurrentBill = ({
                       <div className="flex justify-between text-sm">
                         <span className="text-yellow-400">Pending:</span>
                         <span className="font-mono font-semibold text-yellow-400">
-                          KSh {paymentInfo.pendingAmount.toLocaleString()}
+                          {formatCurrency(paymentInfo.pendingAmount)}
                         </span>
                       </div>
                     )}
@@ -440,7 +449,7 @@ const CurrentBill = ({
                           <span
                             className={`font-mono ${p.status === "confirmed" ? "text-green-500/70" : "text-yellow-500/70"}`}
                           >
-                            KSh {parseFloat(p.amount).toLocaleString()}
+                            {formatCurrency(parseFloat(p.amount))}
                           </span>
                         </div>
                       ))}
@@ -449,7 +458,7 @@ const CurrentBill = ({
                         Balance Due:
                       </span>
                       <span className="text-xl font-bold text-pink-400 font-mono">
-                        KSh {paymentInfo.balanceDue.toLocaleString()}
+                        {formatCurrency(paymentInfo.balanceDue)}
                       </span>
                     </div>
                   </div>

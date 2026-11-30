@@ -215,3 +215,23 @@ exports.getProductInsights = async (productId, dateRange) => {
     },
   };
 };
+
+/* ======================================================
+   TOP SELLERS (POS "Top Sellers" category)
+   ====================================================== */
+
+const TOP_SELLERS_LIMIT = 20;
+/** Look back 7 days; on a quiet week widen to 30 so the list isn't near-empty. */
+const TOP_SELLERS_WINDOWS = [7, 30];
+const TOP_SELLERS_MIN = 8;
+
+/** { days, items: [{ productId, quantity }] }, best seller first. */
+exports.getTopSellers = async () => {
+  let rows = [];
+  let days = TOP_SELLERS_WINDOWS[0];
+  for (days of TOP_SELLERS_WINDOWS) {
+    rows = await repo.listTopSellers({ days, limit: TOP_SELLERS_LIMIT });
+    if (rows.length >= TOP_SELLERS_MIN) break;
+  }
+  return { days, items: rows.map((r) => ({ productId: r.product_id, quantity: r.quantity })) };
+};

@@ -281,3 +281,26 @@ exports.findProductStatement = async (productId, { from, to } = {}) => {
     return { data: null, error };
   }
 };
+
+/**
+ * Best-selling products over the last `days`: units sold in rounds of bills
+ * that were not voided or cancelled, returns left out. Active products only.
+ */
+exports.listTopSellers = async ({ days, limit }) => {
+  const { rows } = await pool.query(
+    `SELECT ri.product_id, SUM(ri.quantity)::int AS quantity
+     FROM round_items ri
+     JOIN rounds r   ON r.id = ri.round_id
+     JOIN bills b    ON b.id = r.bill_id
+     JOIN products p ON p.id = ri.product_id
+     WHERE r.created_at >= now() - make_interval(days => $1)
+       AND b.status NOT IN ('void', 'cancelled')
+       AND COALESCE(ri.is_return, false) = false
+       AND COALESCE(p.active, true)
+     GROUP BY ri.product_id
+     ORDER BY quantity DESC, ri.product_id
+     LIMIT $2`,
+    [days, limit],
+  );
+  return rows;
+};

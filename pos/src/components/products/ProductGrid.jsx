@@ -1,7 +1,28 @@
-import React from "react";
-import { Package, AlertTriangle } from "lucide-react";
+import { useRef } from "react";
+import { Package, AlertTriangle, Hash } from "lucide-react";
+import { formatCurrency } from "@/utils/common";
 
-const ProductGrid = ({ products, onProductClick, disabled }) => {
+const LONG_PRESS_MS = 450;
+
+/**
+ * @param {(product) => void} props.onProductClick     tap: add one
+ * @param {(product) => void} [props.onProductQuantity] hold, right-click or the # button: quantity pad
+ */
+const ProductGrid = ({ products, onProductClick, onProductQuantity, disabled }) => {
+  // Long press opens the quantity pad; the click that follows it is swallowed.
+  const pressTimer = useRef(null);
+  const longPressed = useRef(false);
+  const startPress = (product) => {
+    if (!onProductQuantity) return;
+    longPressed.current = false;
+    clearTimeout(pressTimer.current);
+    pressTimer.current = setTimeout(() => {
+      longPressed.current = true;
+      onProductQuantity(product);
+    }, LONG_PRESS_MS);
+  };
+  const cancelPress = () => clearTimeout(pressTimer.current);
+
   const getStockStatus = (product) => {
     const stock = product.current_stock;
     const isLow = product.reorder_level > 0 && stock > 0 && stock <= product.reorder_level;
@@ -34,11 +55,28 @@ const ProductGrid = ({ products, onProductClick, disabled }) => {
         const isOutOfStock = product.current_stock === 0;
 
         return (
+          <div key={product.id} className="relative">
           <button
-            key={product.id}
             disabled={isOutOfStock || disabled}
-            onClick={() => onProductClick(product)}
-            className={`relative bg-gray-900/40 backdrop-blur-md border rounded-xl p-4 transition-all touch-manipulation min-h-[140px] ${
+            onClick={() => {
+              if (longPressed.current) {
+                longPressed.current = false;
+                return;
+              }
+              onProductClick(product);
+            }}
+            onPointerDown={() => startPress(product)}
+            onPointerUp={cancelPress}
+            onPointerLeave={cancelPress}
+            onPointerCancel={cancelPress}
+            onContextMenu={(e) => {
+              if (!onProductQuantity) return;
+              e.preventDefault();
+              cancelPress();
+              if (!longPressed.current) onProductQuantity(product);
+            }}
+            title={onProductQuantity ? "Tap to add one · hold or right-click for quantity" : undefined}
+            className={`relative w-full h-full select-none bg-gray-900/40 backdrop-blur-md border rounded-xl p-4 transition-all touch-manipulation min-h-[140px] ${
               isOutOfStock
                 ? "border-red-500/20 opacity-60 cursor-not-allowed"
                 : "border-purple-500/20 hover:border-purple-500/50 hover:shadow-lg hover:shadow-purple-500/10 active:scale-[0.98] active:border-purple-500/70"
@@ -58,15 +96,15 @@ const ProductGrid = ({ products, onProductClick, disabled }) => {
 
             <div className="text-left h-full flex flex-col">
               {/* Product name - shows full name on multiple lines */}
-              <h3 className="font-semibold text-white text-sm leading-tight line-clamp-2 mb-1 min-h-[2.5rem]">
+              <h3 className={`font-semibold text-white text-sm leading-tight line-clamp-2 mb-1 min-h-10 ${onProductQuantity && !isOutOfStock && !disabled ? "pr-8" : ""}`}>
                 {product.name}
               </h3>
 
               <p className="text-xs text-gray-400 mb-2">{product.unit}</p>
 
               {/* Price */}
-              <p className="text-xl font-bold bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent mb-auto">
-                KSh {product.price}
+              <p className="text-xl font-bold bg-linear-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent mb-auto">
+                {formatCurrency(product.price)}
               </p>
 
               {/* Stock indicator with color coding */}
@@ -82,6 +120,17 @@ const ProductGrid = ({ products, onProductClick, disabled }) => {
               </div>
             </div>
           </button>
+          {onProductQuantity && !isOutOfStock && !disabled && (
+            <button
+              onClick={() => onProductQuantity(product)}
+              className="absolute top-2 right-2 z-10 w-8 h-8 rounded-lg bg-gray-800/90 border border-purple-500/30 text-purple-300 hover:text-white hover:bg-purple-600 flex items-center justify-center transition-colors"
+              aria-label={`Quantity for ${product.name}`}
+              title="Quantity"
+            >
+              <Hash size={15} />
+            </button>
+          )}
+          </div>
         );
       })}
 
