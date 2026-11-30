@@ -1,61 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { Smartphone, X, ArrowLeft, Search, RefreshCw, Gift, PiggyBank, Undo2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useMpesaTransactions } from "@/hooks/useMpesaTransactions";
 import { useAppStore } from "@/store/app.store";
 import { MpesaService, mpesaErrorMessage } from "@/services/mpesa.service";
-import { canAllocateMpesa, canManageMpesa, round2, timeAgo } from "@/utils/mpesa";
+import { canManageMpesa, round2, timeAgo } from "@/utils/mpesa";
 import { localDateStr } from "@/utils/formatters";
 import StaffCombobox from "./StaffCombobox";
+import { formatCurrency, titleCase } from "@/utils/common";
 
-const ksh = (n) => `KSh ${Number(n || 0).toLocaleString()}`;
-
-/* ======================================================
-   HEADER BUTTON (+ badge)
-   ====================================================== */
-
-/**
- * Header button showing how many received M-Pesa payments are not yet matched.
- * Renders nothing for users who can't match M-Pesa payments.
- */
-const MpesaInboxButton = ({ className = "" }) => {
-  const { user } = useAuth();
-  const allowed = canAllocateMpesa(user);
-  const [open, setOpen] = useState(false);
-  const { items } = useMpesaTransactions({ enabled: allowed });
-
-  if (!allowed) return null;
-  const count = items.length;
-
-  return (
-    <>
-      <button
-        onClick={() => setOpen(true)}
-        className={`relative p-2 rounded-lg transition-colors ${className}`}
-        title="M-Pesa payments"
-        aria-label={`M-Pesa payments, ${count} unmatched`}
-      >
-        <Smartphone size={18} className="text-green-400" />
-        {count > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-green-500 text-[11px] font-bold text-white flex items-center justify-center">
-            {count > 99 ? "99+" : count}
-          </span>
-        )}
-      </button>
-      {/* Portal: the POS headers use backdrop-blur, which makes them the containing
-          block for position:fixed children — rendered inside the header, the
-          full-screen dialog was squeezed into the header strip (appeared blank). */}
-      {open && createPortal(<MpesaInboxModal onClose={() => setOpen(false)} />, document.body)}
-    </>
-  );
-};
+const ksh = (n) => `${formatCurrency(Number(n || 0))}`;
 
 /* ======================================================
    MODAL
    ====================================================== */
 
+/**
+ * Received M-Pesa payments not yet matched to a bill, opened from the M-Pesa
+ * menu. Render it through a portal (createPortal(…, document.body)): the POS
+ * header uses backdrop-blur, which makes it the containing block for
+ * position:fixed children, so rendered inside the header the full-screen
+ * dialog would be squeezed into the header strip.
+ */
 const MpesaInboxModal = ({ onClose }) => {
   const { user } = useAuth();
   const isManager = canManageMpesa(user);
@@ -97,7 +64,7 @@ const MpesaInboxModal = ({ onClose }) => {
             </button>
           )}
           <h3 className="text-xl font-bold text-green-400 flex items-center gap-2 flex-1">
-            <Smartphone size={20} /> M-Pesa payments
+            <Smartphone size={20} /> Match M-Pesa payments
           </h3>
           <button onClick={onClose} className="p-2 hover:bg-gray-800 rounded-lg" aria-label="Close">
             <X size={22} className="text-gray-400" />
@@ -162,7 +129,7 @@ const MpesaInboxModal = ({ onClose }) => {
                 >
                   <div className="flex justify-between gap-3">
                     <span className="font-semibold truncate">
-                      {t.payerName || "Unknown payer"}
+                      {titleCase(t.payerName) || "Unknown payer"}
                       <span className="ml-2 text-xs font-normal text-gray-400">{t.phone}</span>
                     </span>
                     <span className="font-mono font-bold text-green-300 shrink-0">{ksh(t.remaining)}</span>
@@ -316,7 +283,7 @@ const MpesaDetail = ({ id, isManager, onDone }) => {
         {/* Payment summary */}
         <div className="rounded-xl bg-gray-800/60 p-4 space-y-1">
           <div className="flex justify-between gap-3">
-            <span className="font-semibold">{txn.payerName || "Unknown payer"}</span>
+            <span className="font-semibold">{titleCase(txn.payerName) || "Unknown payer"}</span>
             <span className="font-mono font-bold text-green-300">{ksh(txn.amount)}</span>
           </div>
           <p className="text-xs text-gray-400">
@@ -386,7 +353,7 @@ const MpesaDetail = ({ id, isManager, onDone }) => {
                       className="w-5 h-5 accent-green-500 shrink-0"
                     />
                     <span className="flex-1 min-w-0">
-                      <span className="block font-medium truncate">{b.customerName}</span>
+                      <span className="block font-medium truncate">{titleCase(b.customerName)}</span>
                       <span className="block text-xs text-gray-400">
                         {b.createdBy} · balance {ksh(b.payable)}
                         {b.pendingAmount > 0 && ` · ${ksh(b.pendingAmount)} pending`}
@@ -524,7 +491,7 @@ const AllocationHistory = ({ allocations, isManager, onReversed }) => {
           <div className="flex justify-between gap-2">
             <span>
               {a.type === "tip" ? `Tip for ${a.tipRecipientName || "staff"}` : a.customerName}
-              {a.type === "tip" && a.customerName && <span className="text-gray-400"> ({a.customerName})</span>}
+              {a.type === "tip" && a.customerName && <span className="text-gray-400"> ({titleCase(a.customerName)})</span>}
             </span>
             <span className="font-mono">{ksh(a.amount)}</span>
           </div>
@@ -567,4 +534,4 @@ const AllocationHistory = ({ allocations, isManager, onReversed }) => {
   );
 };
 
-export default MpesaInboxButton;
+export default MpesaInboxModal;

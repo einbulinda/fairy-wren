@@ -11,56 +11,63 @@ const hasPosAccess = (u) =>
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 
+/** The signed-in user saved in this browser, if the session is still valid. */
+const restoreUser = () => {
+  const storedUser = TokenService.getUser();
+  const token = TokenService.getToken();
+  if (storedUser && token && !TokenService.isExpired() && hasPosAccess(storedUser)) return storedUser;
+  return null;
+};
+
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(restoreUser);
   const [showDisciplineReminder, setShowDisciplineReminder] = useState(false);
 
-  // Restore session on refresh
+  // Housekeeping on start: drop an expired token, and the old Beta UI preference.
   useEffect(() => {
-    const storedUser = TokenService.getUser();
-    const token = TokenService.getToken();
-    // The Beta UI was removed; forget the old preference.
+    if (TokenService.getToken() && TokenService.isExpired()) TokenService.clear();
     localStorage.removeItem("pos_ui_version");
+  }, []);
 
-    if (storedUser && token && !TokenService.isExpired() && hasPosAccess(storedUser)) {
-      setUser(storedUser);
-    } else {
-      if (token && TokenService.isExpired()) {
-        TokenService.clear();
-      }
+  /** Sign in with a PIN: checks POS access, saves the session, returns the user. */
+  const signIn = useCallback(async (pin) => {
+    const {
+      data: { user: next, token, lastSessionEndedAt },
+    } = await loginWithPin(pin);
+
+    if (!hasPosAccess(next)) {
+      throw new Error("Access denied. Your role does not have POS access.");
     }
-    setLoading(false);
+    return { next, token, lastSessionEndedAt };
+  }, []);
+
+  const startSession = useCallback(({ next, token, lastSessionEndedAt }) => {
+    TokenService.save({ token, expiry: Date.now() + INACTIVITY_TIMEOUT, user: next });
+    setUser(next);
+
+    // Show discipline reminder if last session ended more than 6 hours ago
+    if (lastSessionEndedAt && Date.now() - new Date(lastSessionEndedAt).getTime() > SIX_HOURS_MS) {
+      setShowDisciplineReminder(true);
+    }
+    return next;
   }, []);
 
   // Login Handler
-  const login = async (pin) => {
-    const {
-      data: { user, token, lastSessionEndedAt },
-    } = await loginWithPin(pin);
+  const login = useCallback(async (pin) => startSession(await signIn(pin)), [signIn, startSession]);
 
-    if (!hasPosAccess(user)) {
-      throw new Error("Access denied. Your role does not have POS access.");
-    }
-
-    TokenService.save({
-      token,
-      expiry: Date.now() + INACTIVITY_TIMEOUT,
-      user,
-    });
-
-    setUser(user);
-
-    // Show discipline reminder if last session ended more than 6 hours ago
-    if (lastSessionEndedAt) {
-      const gap = Date.now() - new Date(lastSessionEndedAt).getTime();
-      if (gap > SIX_HOURS_MS) {
-        setShowDisciplineReminder(true);
-      }
-    }
-
-    return user;
-  };
+  /**
+   * Quick user switch on a shared till: the new PIN is checked first, so a
+   * wrong PIN leaves the current user signed in. Then the current session is
+   * closed (as a logout) and the new one starts, without reloading the page.
+   */
+  const switchUser = useCallback(
+    async (pin) => {
+      const session = await signIn(pin);
+      if (session.next.id !== user?.id) await logoutSession("logout");
+      return startSession(session);
+    },
+    [signIn, startSession, user?.id],
+  );
 
   // Logout Handler
   const logout = useCallback(async () => {
@@ -79,10 +86,11 @@ export const AuthProvider = ({ children }) => {
         isAuthenticated: !!user,
         login,
         logout,
-        loading,
+        switchUser,
+        loading: false,
       }}
     >
-      {!loading && children}
+      {children}
       {showDisciplineReminder && (
         <BillDisciplineModal onClose={() => setShowDisciplineReminder(false)} />
       )}

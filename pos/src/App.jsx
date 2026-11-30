@@ -47,8 +47,10 @@ const AppContent = () => {
     return <LoginScreen />;
   }
 
-  // Only render authenticated content (with hooks) when logged in
-  return <AuthenticatedContent />;
+  // Only render authenticated content (with hooks) when logged in. Keyed by
+  // user: after a quick user switch the screen and the live connection
+  // (socket, opened with the user's token) start fresh for the new user.
+  return <AuthenticatedContent key={user.id} />;
 };
 
 const ThemedContent = () => {
