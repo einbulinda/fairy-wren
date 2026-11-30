@@ -15,8 +15,6 @@ export const useSocket = () => {
     // Don't attempt connection if no token
     if (!token) {
       console.log("[Socket] No token, skipping connection");
-      setIsConnected(false);
-      setConnectionError(null);
       return;
     }
 
@@ -98,7 +96,6 @@ export const useSocket = () => {
   }, []);
 
   return {
-    socket: socketRef.current,
     isConnected,
     connectionError,
     subscribe,

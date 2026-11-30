@@ -10,6 +10,8 @@ import { useAppStore } from "@/store/app.store";
  */
 export const useProducts = (params = {}) => {
   const hasFilters = Object.keys(params).length > 0;
+  // Stable key for the filters (callers pass a new object each render).
+  const paramsKey = JSON.stringify(params);
 
   const cachedProducts = useAppStore((s) => s.productCatalog);
   const catalogLoaded = useAppStore((s) => s.productCatalogLoaded);
@@ -20,7 +22,7 @@ export const useProducts = (params = {}) => {
 
   const fetchProducts = useCallback(() => {
     setLoading(true);
-    ProductsService.list(params)
+    ProductsService.list(JSON.parse(paramsKey))
       .then(({ data }) => {
         setProducts(data);
         if (!hasFilters) {
@@ -28,7 +30,7 @@ export const useProducts = (params = {}) => {
         }
       })
       .finally(() => setLoading(false));
-  }, [JSON.stringify(params)]);
+  }, [paramsKey, hasFilters, setProductCatalog]);
 
   useEffect(() => {
     // Case 1: No filters + cache exists - use cached data
@@ -40,7 +42,9 @@ export const useProducts = (params = {}) => {
 
     // Case 2: Fetch from server
     fetchProducts();
-  }, [JSON.stringify(params)]);
+    // Re-run only when the filters change (cache reads are deliberate snapshots).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramsKey]);
 
   return { products, loading, refetch: fetchProducts };
 };

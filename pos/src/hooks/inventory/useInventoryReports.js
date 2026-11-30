@@ -58,43 +58,45 @@ export const useMyReceipts = (params = {}) => {
 };
 
 export const useReceiptDetail = (id) => {
-  const [state, setState] = useState({ data: null, isLoading: true, isError: false });
+  // Result is kept with the id it belongs to; "loading" = no result for this id yet.
+  const [result, setResult] = useState({ id: null, data: null, isError: false });
 
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
-    setState({ data: null, isLoading: true, isError: false });
     inventoryService
       .getReceiptDetail(id)
       .then((res) => {
-        if (!cancelled) setState({ data: res?.data || null, isLoading: false, isError: false });
+        if (!cancelled) setResult({ id, data: res?.data || null, isError: false });
       })
       .catch(() => {
-        if (!cancelled) setState({ data: null, isLoading: false, isError: true });
+        if (!cancelled) setResult({ id, data: null, isError: true });
       });
     return () => { cancelled = true; };
   }, [id]);
 
-  return state;
+  const current = result.id === id;
+  return { data: current ? result.data : null, isLoading: !current, isError: current && result.isError };
 };
 
 export const useStockTakeDetail = (id) => {
-  const [state, setState] = useState({ data: null, isLoading: true, isError: false });
+  // Result is kept with the id it belongs to; "loading" = no result for this id yet.
+  const [result, setResult] = useState({ id: null, data: null, isError: false });
 
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
-    setState({ data: null, isLoading: true, isError: false });
     inventoryService
       .getStockTakeDetail(id)
       .then((res) => {
-        if (!cancelled) setState({ data: res?.data || null, isLoading: false, isError: false });
+        if (!cancelled) setResult({ id, data: res?.data || null, isError: false });
       })
       .catch(() => {
-        if (!cancelled) setState({ data: null, isLoading: false, isError: true });
+        if (!cancelled) setResult({ id, data: null, isError: true });
       });
     return () => { cancelled = true; };
   }, [id]);
 
-  return state;
+  const current = result.id === id;
+  return { data: current ? result.data : null, isLoading: !current, isError: current && result.isError };
 };

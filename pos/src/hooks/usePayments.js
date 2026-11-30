@@ -2,31 +2,26 @@ import { useEffect, useState } from "react";
 import { PaymentService } from "@/services/payment.service";
 
 export const usePayments = (params = {}) => {
-  const [payments, setPayments] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  // Result kept with the filters it was loaded for; loading = none yet for these.
+  const paramsKey = JSON.stringify(params);
+  const [result, setResult] = useState({ key: null, payments: [], error: null });
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-
-    PaymentService.list(params)
+    PaymentService.list(JSON.parse(paramsKey))
       .then((data) => {
-        if (active) setPayments(data);
+        if (active) setResult({ key: paramsKey, payments: data, error: null });
       })
       .catch((err) => {
-        if (active) setError(err);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) setResult((r) => ({ key: paramsKey, payments: r.payments, error: err }));
       });
-
     return () => {
       active = false;
     };
-  }, [JSON.stringify(params)]);
+  }, [paramsKey]);
 
-  return { payments, loading, error };
+  const loading = result.key !== paramsKey;
+  return { payments: result.payments, loading, error: result.error };
 
   /**
    * Load bills

@@ -33,7 +33,6 @@ const StockTakeReports = () => {
   const [filterStatus, setFilterStatus] = useState("all"); // 'all', 'completed', 'pending', 'approved', 'flagged'
   const [filterUser, setFilterUser] = useState("all");
   const [selectedSession, setSelectedSession] = useState(null);
-  const [showApprovalModal, setShowApprovalModal] = useState(false);
 
   const fetchReport = async () => {
     try {

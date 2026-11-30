@@ -58,7 +58,7 @@ export default class ErrorBoundary extends Component {
               </p>
 
               {/* Error details (collapsible in production) */}
-              {process.env.NODE_ENV === "development" && this.state.error && (
+              {import.meta.env.DEV && this.state.error && (
                 <div className="bg-gray-900 rounded-lg p-3 mb-4 text-left">
                   <p className="text-red-400 text-sm font-mono break-all">
                     {this.state.error.toString()}
