@@ -3,6 +3,7 @@ import { useSocket } from "./useSocket";
 import { useAuth } from "./useAuth";
 import toast from "react-hot-toast";
 import { useAppStore } from "@/store/app.store";
+import { formatCurrency, titleCase } from "@/utils/common";
 
 /**
  * Hook to enable real-time synchronization for POS
@@ -124,7 +125,7 @@ export const useRealtimeSync = (callbacks = {}) => {
   const handleMpesaReceived = useCallback((data) => {
     onMpesaChange?.();
     toast.success(
-      `M-Pesa received: KSh ${Number(data.amount).toLocaleString()}${data.payerName ? ` from ${data.payerName}` : ""}`,
+      `M-Pesa received: ${formatCurrency(Number(data.amount))}${data.payerName ? ` from ${data.payerName}` : ""}`,
       { duration: 6000 }
     );
   }, [onMpesaChange]);
@@ -139,6 +140,25 @@ export const useRealtimeSync = (callbacks = {}) => {
     useAppStore.getState().setMpesaStkEvent({ ...data, receivedAt: Date.now() });
     if (data.status === "paid") onBillsChange?.();
   }, [onBillsChange]);
+
+  // A bill was paid by M-Pesa (prompt, invoice-number match or a cashier's
+  // match): tell everyone on the till, and refresh the bills.
+  const handleMpesaApplied = useCallback(
+    (data) => {
+      onBillsChange?.();
+      const who = titleCase(data.customerName) || "A customer";
+      const ref = data.invoiceNumber ? ` (${data.invoiceNumber})` : "";
+      const rest = data.closed || data.balanceDue <= 0
+        ? "Bill closed."
+        : `${formatCurrency(data.balanceDue)} still owed.`;
+      toast.success(`${who}'s bill${ref}: ${formatCurrency(data.amount)} paid by M-Pesa. ${rest}`, {
+        id: `mpesa-paid-${data.paymentId}`,
+        duration: 7000,
+        icon: "💚",
+      });
+    },
+    [onBillsChange],
+  );
 
   // Handle generic bill changes
   const handleBillChanged = useCallback((data) => {
@@ -173,6 +193,7 @@ export const useRealtimeSync = (callbacks = {}) => {
     subscribe("bill:voided", handleBillVoided);
     subscribe("round:created", handleRoundCreated);
     subscribe("payment:awaiting_confirmation", handlePaymentAwaiting);
+    subscribe("payment:mpesa_applied", handleMpesaApplied);
     subscribe("payment:created", handlePaymentCreated);
     subscribe("inventory:stock_changed", handleStockChanged);
     subscribe("inventory:low_stock", handleLowStock);
@@ -190,6 +211,7 @@ export const useRealtimeSync = (callbacks = {}) => {
       unsubscribe("bill:voided", handleBillVoided);
       unsubscribe("round:created", handleRoundCreated);
       unsubscribe("payment:awaiting_confirmation", handlePaymentAwaiting);
+      unsubscribe("payment:mpesa_applied", handleMpesaApplied);
       unsubscribe("payment:created", handlePaymentCreated);
       unsubscribe("inventory:stock_changed", handleStockChanged);
       unsubscribe("inventory:low_stock", handleLowStock);
@@ -209,6 +231,7 @@ export const useRealtimeSync = (callbacks = {}) => {
     unsubscribe,
     emit,
     handleBillChanged,
+    handleMpesaApplied,
     handleBillCreated,
     handleBillVoided,
     handleRoundCreated,

@@ -1,5 +1,6 @@
 const { Client } = require("pg");
 const { broadcast } = require("./socket.server");
+const pool = require("../config/db");
 
 let notifyClient = null;
 
@@ -47,6 +48,37 @@ function handleBillChange(event, newRow, oldRow) {
 function handlePaymentInsert(newRow) {
   broadcast("payment:created", {
     payment: newRow,
+    timestamp: new Date().toISOString(),
+  });
+
+  // Money KCB proved (STK prompt, or a till payment matched by invoice number
+  // or by a cashier) is recorded as a confirmed M-Pesa payment: tell every
+  // till, so staff see "Steve's bill paid" without looking.
+  if (newRow.payment_type === "mpesa" && newRow.status === "confirmed" && newRow.is_paid) {
+    announceMpesaPayment(newRow).catch((err) =>
+      console.error("[PG Subscriber] M-Pesa payment announcement failed:", err.message),
+    );
+  }
+}
+
+async function announceMpesaPayment(payment) {
+  const { rows } = await pool.query(
+    `SELECT b.id, b.customer_name, b.invoice_number, b.status, bt.balance_due
+     FROM bills b JOIN bill_totals bt ON bt.bill_id = b.id
+     WHERE b.id = $1`,
+    [payment.bill_id],
+  );
+  const bill = rows[0];
+  if (!bill) return;
+  broadcast("payment:mpesa_applied", {
+    paymentId: payment.id,
+    billId: bill.id,
+    customerName: bill.customer_name,
+    invoiceNumber: bill.invoice_number,
+    amount: Number(payment.amount),
+    receipt: payment.mpesa_code,
+    balanceDue: Math.max(0, Number(bill.balance_due)),
+    closed: bill.status === "completed",
     timestamp: new Date().toISOString(),
   });
 }
@@ -206,4 +238,4 @@ async function cleanupSubscriptions() {
   }
 }
 
-module.exports = { initializePgSubscriber, cleanupSubscriptions };
+module.exports = { initializePgSubscriber, cleanupSubscriptions, _internal: { dispatchNotification } };
