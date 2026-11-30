@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { formatCurrency } from "@/utils/common";
 import {
   X,
   ArrowLeftRight,
@@ -44,7 +45,8 @@ const ExchangeModal = ({ bill, products, onExchange, onClose, loading }) => {
   const [pinError, setPinError] = useState("");
   const [search, setSearch] = useState("");
 
-  const sixHoursAgo = useMemo(() => new Date(Date.now() - 6 * 60 * 60 * 1000), []);
+  // Fixed when the dialog opens (lazy initial state: not recomputed on render).
+  const [sixHoursAgo] = useState(() => new Date(Date.now() - 6 * 60 * 60 * 1000));
 
   const exchangeableItems = useMemo(() => {
     if (!bill?.rounds) return [];
@@ -218,7 +220,7 @@ const ExchangeModal = ({ bill, products, onExchange, onClose, loading }) => {
                             </p>
                           </div>
                           <span className="font-mono text-sm font-bold text-pink-400">
-                            KSh {(item.price * item.quantity).toFixed(2)}
+                            {formatCurrency((item.price * item.quantity))}
                           </span>
                         </div>
 
@@ -256,8 +258,7 @@ const ExchangeModal = ({ bill, products, onExchange, onClose, loading }) => {
                 </p>
                 <p className="text-sm text-white font-medium">{returnedItem?.productName}</p>
                 <p className="text-xs text-gray-400">
-                  Qty: {returnedQty} &nbsp;·&nbsp; KSh{" "}
-                  {(returnedItem?.price * returnedQty).toFixed(2)}
+                  Qty: {returnedQty} &nbsp;·&nbsp; {formatCurrency((returnedItem?.price * returnedQty))}
                 </p>
               </div>
 
@@ -299,7 +300,7 @@ const ExchangeModal = ({ bill, products, onExchange, onClose, loading }) => {
                             )}
                           </div>
                           <span className="font-mono text-sm font-bold text-pink-400">
-                            KSh {parseFloat(p.price).toFixed(2)}
+                            {formatCurrency(parseFloat(p.price))}
                           </span>
                         </div>
 
@@ -357,11 +358,10 @@ const ExchangeModal = ({ bill, products, onExchange, onClose, loading }) => {
                 <div className="flex justify-between text-xs text-gray-400 pt-1 border-t border-gray-700/40">
                   <span>Net charge to bill:</span>
                   <span className="font-mono font-bold text-pink-400">
-                    KSh{" "}
-                    {(
+                    {formatCurrency((
                       parseFloat(replacementProduct?.price || 0) * replacementQty -
                       parseFloat(returnedItem?.price || 0) * returnedQty
-                    ).toFixed(2)}
+                    ))}
                   </span>
                 </div>
               </div>

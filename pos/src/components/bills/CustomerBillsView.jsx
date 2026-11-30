@@ -1,9 +1,9 @@
 import { useState, useMemo } from "react";
 import { Users, ChevronRight, ChevronDown, Clock, CreditCard, User, Package, ShoppingCart } from "lucide-react";
 import { calculateBillPaymentInfo } from "@/utils/calculations";
+import { formatCurrency, titleCase } from "@/utils/common";
 
-const fmt = (n) =>
-  `KSh. ${parseFloat(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmt = (n) => formatCurrency(n);
 
 const fmtDate = (d) =>
   new Date(d).toLocaleDateString("en-GB", {
@@ -159,7 +159,7 @@ const BillRow = ({ bill, onJumpToBill }) => {
           className="flex-1 min-w-0 flex items-center gap-3 px-4 py-3 hover:bg-gray-800/40 active:bg-gray-800/70 transition-colors text-left"
         >
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-white truncate">{bill.customer_name}</p>
+            <p className="text-sm font-medium text-white truncate">{titleCase(bill.customer_name)}</p>
             <div className="flex items-center gap-2 flex-wrap mt-0.5">
               <span className="text-xs text-gray-500">{bill.invoice_number}</span>
               <StatusBadge status={bill.status} />

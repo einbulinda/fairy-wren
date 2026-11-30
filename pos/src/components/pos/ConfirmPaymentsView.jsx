@@ -19,6 +19,7 @@ import {
   calculateBillPaymentInfo,
 } from "../../utils/calculations";
 import toast from "react-hot-toast";
+import { formatCurrency, titleCase } from "@/utils/common";
 
 /**
  * ConfirmPaymentsView Component
@@ -311,7 +312,7 @@ const ConfirmPaymentsView = ({
                             />
                           )}
                           <span className="font-semibold text-white">
-                            {bill.customer_name}
+                            {titleCase(bill.customer_name)}
                           </span>
                         </div>
                       </td>
@@ -345,17 +346,16 @@ const ConfirmPaymentsView = ({
                       <td className="px-4 py-4 text-right">
                         <div>
                           <span className="font-mono font-bold text-lg text-pink-400">
-                            KSh {paymentInfo.pendingAmount.toLocaleString()}
+                            {formatCurrency(paymentInfo.pendingAmount)}
                           </span>
                           {paymentInfo.amountPaid > 0 && (
                             <div className="text-xs text-green-400">
-                              Paid: KSh {paymentInfo.amountPaid.toLocaleString()}
+                              Paid: {formatCurrency(paymentInfo.amountPaid)}
                             </div>
                           )}
                           {paymentInfo.balanceDue > paymentInfo.pendingAmount && (
                             <div className="text-xs text-yellow-400">
-                              Unpaid: KSh{" "}
-                              {(paymentInfo.balanceDue - paymentInfo.pendingAmount).toLocaleString()}
+                              Unpaid: {formatCurrency((paymentInfo.balanceDue - paymentInfo.pendingAmount))}
                             </div>
                           )}
                         </div>
@@ -422,10 +422,9 @@ const ConfirmPaymentsView = ({
                                             {item.product.name}
                                           </span>
                                           <span className="font-mono font-semibold text-pink-400">
-                                            KSh{" "}
-                                            {(
+                                            {formatCurrency((
                                               item.price * item.quantity
-                                            ).toFixed(2)}
+                                            ))}
                                           </span>
                                         </div>
                                       ))}
@@ -441,7 +440,7 @@ const ConfirmPaymentsView = ({
                                     Bill Total
                                   </span>
                                   <span className="font-mono font-bold text-lg text-pink-400">
-                                    KSh {totals.total.toFixed(2)}
+                                    {formatCurrency(totals.total)}
                                   </span>
                                 </div>
                                 {paymentInfo.amountPaid > 0 && (
@@ -450,7 +449,7 @@ const ConfirmPaymentsView = ({
                                       Already Paid
                                     </span>
                                     <span className="font-mono text-green-400">
-                                      -KSh {paymentInfo.amountPaid.toLocaleString()}
+                                      -{formatCurrency(paymentInfo.amountPaid)}
                                     </span>
                                   </div>
                                 )}
@@ -482,10 +481,9 @@ const ConfirmPaymentsView = ({
                                             : payment.payment_type}
                                         </span>
                                         <span className="font-mono font-bold text-yellow-300">
-                                          KSh{" "}
-                                          {parseFloat(
+                                          {formatCurrency(parseFloat(
                                             payment.amount,
-                                          ).toLocaleString()}
+                                          ))}
                                         </span>
                                       </div>
                                     ))}
@@ -540,7 +538,6 @@ const ConfirmPaymentsView = ({
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-purple-500/10">
           {filteredAndSortedBills.map((bill) => {
-            const totals = calculateBillTotals(bill);
             const paymentInfo = calculateBillPaymentInfo(bill);
             const pendingPayments = (bill.payments || []).filter(
               (p) => p.status === "pending",
@@ -566,7 +563,7 @@ const ConfirmPaymentsView = ({
                           <ChevronDown size={18} className="text-purple-400 shrink-0" />
                         )}
                         <h3 className="text-lg font-bold text-white truncate">
-                          {bill.customer_name}
+                          {titleCase(bill.customer_name)}
                         </h3>
                       </div>
                       <p className="text-sm text-gray-400 ml-6 truncate">
@@ -588,7 +585,7 @@ const ConfirmPaymentsView = ({
                     </div>
                     <div className="text-right">
                       <div className="font-mono font-bold text-xl text-pink-400">
-                        KSh {paymentInfo.pendingAmount.toLocaleString()}
+                        {formatCurrency(paymentInfo.pendingAmount)}
                       </div>
                       <div className="flex gap-1 mt-1 justify-end flex-wrap">
                         {paymentTypes.length > 0
@@ -612,7 +609,7 @@ const ConfirmPaymentsView = ({
                       </div>
                       {paymentInfo.amountPaid > 0 && (
                         <div className="text-xs text-green-400 mt-1">
-                          Paid: KSh {paymentInfo.amountPaid.toLocaleString()}
+                          Paid: {formatCurrency(paymentInfo.amountPaid)}
                         </div>
                       )}
                     </div>
@@ -666,8 +663,7 @@ const ConfirmPaymentsView = ({
                                     {item.product.name}
                                   </span>
                                   <span className="font-mono font-semibold text-pink-400">
-                                    KSh{" "}
-                                    {(item.price * item.quantity).toFixed(2)}
+                                    {formatCurrency((item.price * item.quantity))}
                                   </span>
                                 </div>
                               ))}
@@ -701,8 +697,7 @@ const ConfirmPaymentsView = ({
                                   : payment.payment_type}
                               </span>
                               <span className="font-mono font-bold text-yellow-300 text-sm">
-                                KSh{" "}
-                                {parseFloat(payment.amount).toLocaleString()}
+                                {formatCurrency(parseFloat(payment.amount))}
                               </span>
                             </div>
                           ))}

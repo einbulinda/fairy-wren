@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./styles/scrollbar-styles.css";
+@import "./styles/light-theme.css";
 body {
     margin: 0;
     font-family:

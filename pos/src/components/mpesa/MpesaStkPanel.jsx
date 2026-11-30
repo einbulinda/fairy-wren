@@ -11,6 +11,7 @@ import {
 import { MpesaService, mpesaErrorMessage } from "@/services/mpesa.service";
 import { useAppStore } from "@/store/app.store";
 import { normalizeStkPhone } from "@/utils/mpesa";
+import { formatCurrency } from "@/utils/common";
 
 const POLL_MS = 4000; // fallback while a prompt is waiting, in case the socket is down
 
@@ -26,7 +27,7 @@ function loadStkConfig() {
   return configPromise;
 }
 
-const fmt = (n) => `KSh ${Number(n).toLocaleString()}`;
+const fmt = (n) => `${formatCurrency(Number(n))}`;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /**

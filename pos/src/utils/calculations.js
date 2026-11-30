@@ -41,9 +41,7 @@ export const calculateRoundTotal = (items) => {
   }, 0);
 };
 
-export const formatCurrency = (amount) => {
-  return `${parseFloat(amount).toFixed(2)} KES`;
-};
+export { formatCurrency } from "./common";
 
 export const formatDate = (date) => {
   return new Date(date).toLocaleString("en-KE", {

@@ -3,6 +3,7 @@ import { Smartphone, RefreshCw, Gift, PiggyBank, Check } from "lucide-react";
 import { useMpesaTransactions } from "@/hooks/useMpesaTransactions";
 import { buildIpnLine, round2, timeAgo } from "@/utils/mpesa";
 import StaffCombobox from "./StaffCombobox";
+import { formatCurrency, titleCase } from "@/utils/common";
 
 const VISIBLE = 5;
 
@@ -106,17 +107,17 @@ const MpesaPicker = ({ billId, customerName, amountToCover, excludeIds = [], onA
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-white truncate">
-                    {t.payerName || "Unknown payer"}
+                    {titleCase(t.payerName) || "Unknown payer"}
                     <span className="ml-2 text-xs text-gray-400">{t.phone}</span>
                   </span>
                   <span className="font-mono font-bold text-green-300 shrink-0">
-                    KSh {t.remaining.toLocaleString()}
+                    {formatCurrency(t.remaining)}
                   </span>
                 </div>
                 <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-0.5 text-[11px] text-gray-400">
                   <span>{t.receipt}</span>
                   <span>· {timeAgo(t.transactionAt)}</span>
-                  {t.remaining < t.amount && <span>· of KSh {t.amount.toLocaleString()}</span>}
+                  {t.remaining < t.amount && <span>· of {formatCurrency(t.amount)}</span>}
                   {t.depositLabel && (
                     <span className="px-1.5 rounded bg-blue-500/20 text-blue-300">Deposit: {t.depositLabel}</span>
                   )}
@@ -146,13 +147,13 @@ const MpesaPicker = ({ billId, customerName, amountToCover, excludeIds = [], onA
       {selected && (
         <div className="space-y-2 border-t border-green-500/20 pt-2">
           <p className="text-sm text-gray-300">
-            Apply <span className="font-mono font-bold text-white">KSh {applied.toLocaleString()}</span> to this bill
+            Apply <span className="font-mono font-bold text-white">{formatCurrency(applied)}</span> to this bill
           </p>
 
           {needsChoice && (
             <div className="space-y-2">
               <p className="text-sm text-yellow-300">
-                Customer paid <span className="font-mono font-bold">KSh {extra.toLocaleString()}</span> extra. Keep it as:
+                Customer paid <span className="font-mono font-bold">{formatCurrency(extra)}</span> extra. Keep it as:
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <button

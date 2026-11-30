@@ -4,20 +4,27 @@ export const usersBills = (bills, user) => {
   return bills.filter((bill) => bill.waitress_id === user.id);
 };
 
-export const formatCurrency = (value) =>
-  new Intl.NumberFormat("en-KE", {
-    style: "currency",
-    currency: "KES",
-  }).format(value || 0);
+/**
+ * The one money format in the POS: "KSh 1,500", or "KSh 1,500.50" when there
+ * are cents. Use it for every amount shown or printed.
+ */
+export const formatCurrency = (value) => {
+  const n = Number(value) || 0;
+  const hasCents = Math.round(Math.abs(n) * 100) % 100 !== 0;
+  return `KSh ${n.toLocaleString("en-KE", {
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+};
 
-// Title Case
-export const titleCase = (s) => {
-  return s
+/** "steve" / "AGUTU" / "mary  ann" → "Steve" / "Agutu" / "Mary Ann". Safe for null. */
+export const titleCase = (s) =>
+  String(s ?? "")
+    .trim()
     .toLowerCase()
-    .split(" ")
+    .split(/\s+/)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
-};
 
 export const printReceipt = () => {
   const customerReceipt = document.querySelector(".thermal-receipt-customer");

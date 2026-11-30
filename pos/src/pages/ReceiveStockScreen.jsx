@@ -12,6 +12,7 @@ import {
 import toast from "react-hot-toast";
 import { inventoryService } from "../services/inventory.service";
 import api from "@/api";
+import { formatCurrency } from "@/utils/common";
 
 const localDateStr = () => new Date().toLocaleDateString("en-CA");
 
@@ -257,14 +258,14 @@ export default function ReceiveStockScreen() {
                   <div className="flex justify-between text-xs text-gray-500 pt-1 border-t border-gray-700/50">
                     <span>Unit cost</span>
                     <span className="font-mono text-yellow-400 font-medium">
-                      KSh {Number(line.unit_cost).toFixed(2)}
+                      {formatCurrency(Number(line.unit_cost))}
                     </span>
                   </div>
                 </div>
               ))}
               <div className="px-4 py-3 flex items-center justify-between font-semibold text-sm">
                 <span className="text-gray-400">{lines.length} product{lines.length !== 1 ? "s" : ""}</span>
-                <span className="font-mono text-white">KSh {total.toLocaleString()}</span>
+                <span className="font-mono text-white">{formatCurrency(total)}</span>
               </div>
             </div>
           )}

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { localDateStr } from "@/utils/formatters";
+import { formatCurrency } from "@/utils/common";
 import {
   useStockTakeReports,
   useStockTakeDetail,
@@ -362,7 +363,7 @@ const LoadedDetail = ({ report, onBack }) => {
   const safeItemPage = Math.min(itemPage, totalItemPages);
   const pageItems = sortedItems.slice((safeItemPage - 1) * PAGE_SIZE, safeItemPage * PAGE_SIZE);
 
-  const fmt = (n) => `KSh ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+  const fmt = (n) => `${formatCurrency(Number(n))}`;
 
   return (
     <div className="space-y-6">

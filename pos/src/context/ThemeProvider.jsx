@@ -3,18 +3,18 @@ import ThemeContext from "./ThemeContext";
 
 const THEME_KEY = "pos_theme_preference";
 
-export const ThemeProvider = ({ children }) => {
-  const [theme, setTheme] = useState("dark");
+/** Saved choice; dark by default (the POS is used in a dim venue). */
+const savedTheme = () => {
+  try {
+    const t = localStorage.getItem(THEME_KEY);
+    return t === "light" || t === "dark" ? t : "dark";
+  } catch {
+    return "dark";
+  }
+};
 
-  // Restore theme on mount
-  useEffect(() => {
-    const savedTheme = localStorage.getItem(THEME_KEY);
-    if (savedTheme) {
-      setTheme(savedTheme);
-    } else if (window.matchMedia("(prefers-color-scheme: light)").matches) {
-      setTheme("light");
-    }
-  }, []);
+export const ThemeProvider = ({ children }) => {
+  const [theme, setTheme] = useState(savedTheme);
 
   // Apply theme class to document
   useEffect(() => {

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { calculateBillTotals } from "../../utils/calculations";
 import toast from "react-hot-toast";
+import { formatCurrency, titleCase } from "@/utils/common";
 
 const AllBillsView = ({ bills }) => {
   const [searchTerm, setSearchTerm] = useState("");
@@ -271,7 +272,7 @@ const AllBillsView = ({ bills }) => {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
                           <h3 className="text-xl font-bold text-white truncate">
-                            {bill.customer_name}
+                            {titleCase(bill.customer_name)}
                           </h3>
                           <button
                             onClick={(e) => {
@@ -329,7 +330,7 @@ const AllBillsView = ({ bills }) => {
                     </div>
                     <div className="text-right">
                       <div className="text-3xl font-bold bg-linear-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
-                        KSh {totals.total.toLocaleString()}
+                        {formatCurrency(totals.total)}
                       </div>
                       {bill.payment_method && (
                         <div className="text-sm text-gray-400 uppercase mt-1">
@@ -369,8 +370,7 @@ const AllBillsView = ({ bills }) => {
                               {item.product.name}
                             </span>
                             <span className="font-mono font-bold text-pink-400 whitespace-nowrap">
-                              KSh{" "}
-                              {(item.price * item.quantity).toLocaleString()}
+                              {formatCurrency((item.price * item.quantity))}
                             </span>
                           </div>
                         ))}
@@ -380,13 +380,11 @@ const AllBillsView = ({ bills }) => {
                           Order Total
                         </span>
                         <span className="font-bold text-purple-300">
-                          KSh{" "}
-                          {round.round_items
+                          {formatCurrency(round.round_items
                             .reduce(
                               (sum, item) => sum + item.price * item.quantity,
                               0,
-                            )
-                            .toLocaleString()}
+                            ))}
                         </span>
                       </div>
                     </div>

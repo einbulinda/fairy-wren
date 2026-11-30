@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useInventoryReports } from "../../hooks/inventory/useInventoryReports";
 import { inventoryService } from "../../services/inventory.service";
+import { formatCurrency } from "@/utils/common";
 
 const ITEMS_PER_PAGE = 10;
 
@@ -430,10 +431,9 @@ const ApprovalTab = () => {
                                 : "text-red-400"
                             }`}
                           >
-                            KSh{" "}
-                            {Math.abs(
+                            {formatCurrency(Math.abs(
                               session.totalValueImpact,
-                            ).toLocaleString()}
+                            ))}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-center">

@@ -5,6 +5,7 @@ import MpesaStkPanel from "@/components/mpesa/MpesaStkPanel";
 import { useAuth } from "@/hooks/useAuth";
 import { canAllocateMpesa, canSendStk, paybillAccount } from "@/utils/mpesa";
 import { useRequireIpn } from "@/hooks/useRequireIpn";
+import { formatCurrency, titleCase } from "@/utils/common";
 
 const PaymentModal = ({
   isOpen,
@@ -96,21 +97,21 @@ const PaymentModal = ({
             <div className="flex justify-between text-sm">
               <span className="text-gray-400">Bill Total</span>
               <span className="text-gray-200 font-mono">
-                KSh {billTotal.toLocaleString()}
+                {formatCurrency(billTotal)}
               </span>
             </div>
             {amountPaid > 0 && (
               <div className="flex justify-between text-sm">
                 <span className="text-gray-400">Already Paid</span>
                 <span className="text-green-400 font-mono">
-                  -KSh {amountPaid.toLocaleString()}
+                  -{formatCurrency(amountPaid)}
                 </span>
               </div>
             )}
             <div className="flex justify-between text-lg font-bold border-t border-purple-500/20 pt-2">
               <span className="text-gray-200">Balance Due</span>
               <span className="text-pink-500 font-mono">
-                KSh {balanceDue.toLocaleString()}
+                {formatCurrency(balanceDue)}
               </span>
             </div>
           </div>
@@ -143,12 +144,12 @@ const PaymentModal = ({
                     </span>
                     {line.ipn && (
                       <span className="text-xs text-gray-400 leading-tight">
-                        {line.ipn.payerName || line.ipn.receipt}
+                        {titleCase(line.ipn.payerName) || line.ipn.receipt}
                         <br />
                         {line.ipn.receipt}
                         {line.overflow && (
                           <span className={line.overflow.type === "tip" ? "text-yellow-300" : "text-blue-300"}>
-                            {" "}+ KSh {line.overflow.amount.toLocaleString()}{" "}
+                            {" "}+ {formatCurrency(line.overflow.amount)}{" "}
                             {line.overflow.type === "tip"
                               ? `tip for ${line.overflow.recipientName}`
                               : "deposit"}
@@ -159,7 +160,7 @@ const PaymentModal = ({
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="font-mono font-bold text-white">
-                      KSh {line.amount.toLocaleString()}
+                      {formatCurrency(line.amount)}
                     </span>
                     <button
                       onClick={() => handleRemoveLine(i)}
@@ -176,14 +177,14 @@ const PaymentModal = ({
               <div className="flex justify-between text-sm px-4 pt-1">
                 <span className="text-gray-400">Lines Total</span>
                 <span className="text-gray-200 font-mono font-semibold">
-                  KSh {linesTotal.toLocaleString()}
+                  {formatCurrency(linesTotal)}
                 </span>
               </div>
               {remaining > 0.01 && (
                 <div className="flex justify-between text-sm px-4">
                   <span className="text-gray-400">Remaining</span>
                   <span className="text-yellow-400 font-mono font-semibold">
-                    KSh {remaining.toLocaleString()}
+                    {formatCurrency(remaining)}
                   </span>
                 </div>
               )}
@@ -349,7 +350,7 @@ const PaymentModal = ({
                   disabled={loading}
                   className="w-full py-2.5 text-sm bg-gray-800/40 hover:bg-gray-800/60 border border-purple-500/20 rounded-lg text-purple-300 font-medium transition-all disabled:opacity-50"
                 >
-                  Pay Full Balance (KSh {balanceDue.toLocaleString()})
+                  Pay Full Balance ({formatCurrency(balanceDue)})
                 </button>
               )}
               </>

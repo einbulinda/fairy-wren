@@ -12,13 +12,9 @@ import {
 import { BillsService } from "@/services/bills.service";
 import { calculateBillTotals } from "@/utils/calculations";
 import { localDateStr } from "@/utils/formatters";
+import { formatCurrency } from "@/utils/common";
 
-const fmt = (n) =>
-  new Intl.NumberFormat("en-KE", {
-    style: "currency",
-    currency: "KES",
-    minimumFractionDigits: 0,
-  }).format(n || 0);
+const fmt = (n) => formatCurrency(n);
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -71,19 +67,22 @@ const getWeeksForMonth = (year, month) => {
 const billTotal = (bill) => calculateBillTotals(bill).total;
 
 const usePeriodSales = (startDate, endDate) => {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
+  // The last result and the period it covers; the previous period stays on
+  // screen while the next one loads.
+  const [result, setResult] = useState({ key: null, bills: null });
+  const key = startDate && endDate ? `${startDate}|${endDate}` : null;
 
   useEffect(() => {
-    if (!startDate || !endDate) return;
+    if (!key) return;
     let cancelled = false;
-    setLoading(true);
     BillsService.list({ startDate, endDate, status: "completed,awaiting_confirmation", limit: 1000 })
-      .then(({ bills }) => { if (!cancelled) setData(bills || []); })
-      .catch(() => { if (!cancelled) setData([]); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .then(({ bills }) => { if (!cancelled) setResult({ key, bills: bills || [] }); })
+      .catch(() => { if (!cancelled) setResult({ key, bills: [] }); });
     return () => { cancelled = true; };
-  }, [startDate, endDate]);
+  }, [key, startDate, endDate]);
+
+  const data = result.bills;
+  const loading = !!key && result.key !== key;
 
   return { data, loading };
 };

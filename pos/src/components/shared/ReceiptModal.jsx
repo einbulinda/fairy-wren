@@ -1,7 +1,7 @@
 import { X, Printer } from "lucide-react";
-import { calculateBillTotals, itemLineTotal } from "../../utils/calculations";
+import { calculateBillTotals } from "../../utils/calculations";
 import { RECEIPT_LOGO_BASE64 } from "../../utils/receiptAssets";
-import { printReceipt, titleCase } from "../../utils/common";
+import { printReceipt, titleCase, formatCurrency } from "../../utils/common";
 import { paybillAccount } from "../../utils/mpesa";
 
 const ReceiptModal = ({ bill, onClose }) => {
@@ -100,14 +100,14 @@ const ReceiptModal = ({ bill, onClose }) => {
       <div className="thermal-totals">
         <div className="thermal-row">
           <span>SUBTOTAL:</span>
-          <span>KSh. {totals.subtotal.toLocaleString()}</span>
+          <span>{formatCurrency(totals.subtotal)}</span>
         </div>
         <div className="thermal-divider-bold">
           ----------------------------------------
         </div>
         <div className="thermal-row thermal-grand-total">
           <span>TOTAL:</span>
-          <span>KSh. {totals.total.toLocaleString()}</span>
+          <span>{formatCurrency(totals.total)}</span>
         </div>
       </div>
 
@@ -120,7 +120,7 @@ const ReceiptModal = ({ bill, onClose }) => {
           {bill.payments.filter(p => p.is_paid).map((p, i) => (
             <div key={i} className="thermal-row">
               <span>{p.payment_type?.toUpperCase()} - {new Date(p.created_at).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}</span>
-              <span>KSh. {p.amount.toLocaleString()}</span>
+              <span>{formatCurrency(p.amount)}</span>
             </div>
           ))}
           {(() => {
@@ -130,12 +130,12 @@ const ReceiptModal = ({ bill, onClose }) => {
               <>
                 <div className="thermal-row" style={{ fontWeight: "bold" }}>
                   <span>PAID:</span>
-                  <span>KSh. {paid.toLocaleString()}</span>
+                  <span>{formatCurrency(paid)}</span>
                 </div>
                 {bal > 0 && (
                   <div className="thermal-row" style={{ fontWeight: "bold" }}>
                     <span>BALANCE DUE:</span>
-                    <span>KSh. {bal.toLocaleString()}</span>
+                    <span>{formatCurrency(bal)}</span>
                   </div>
                 )}
               </>
@@ -276,12 +276,10 @@ const ReceiptModal = ({ bill, onClose }) => {
                         </div>
                         <div className="flex justify-between text-xs">
                           <span className="text-gray-400">
-                            {item.quantity} x KSh.{" "}
-                            {item.price.toLocaleString("en-KE")}
+                            {item.quantity} x {formatCurrency(item.price)}
                           </span>
                           <span className={`font-bold ${item.is_return ? "text-red-400" : "text-pink-400"}`}>
-                            {item.is_return ? "-" : ""}KSh.{" "}
-                            {(item.price * item.quantity).toLocaleString("en-KE")}
+                            {item.is_return ? "-" : ""}{formatCurrency((item.price * item.quantity))}
                           </span>
                         </div>
                       </div>
@@ -295,14 +293,14 @@ const ReceiptModal = ({ bill, onClose }) => {
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-400 font-bold">SUBTOTAL:</span>
                   <span className="text-white font-semibold">
-                    KSh. {totals.subtotal.toLocaleString()}
+                    {formatCurrency(totals.subtotal)}
                   </span>
                 </div>
                 <div className="border-t-2 border-purple-500/30 pt-2">
                   <div className="flex justify-between text-base">
                     <span className="text-purple-300 font-bold">TOTAL:</span>
                     <span className="text-pink-400 font-bold text-lg">
-                      KSh. {totals.total.toLocaleString()}
+                      {formatCurrency(totals.total)}
                     </span>
                   </div>
                 </div>
@@ -323,18 +321,18 @@ const ReceiptModal = ({ bill, onClose }) => {
                           {p.payment_type?.toUpperCase()} — {new Date(p.created_at).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
                         </span>
                         <span className="text-emerald-400 font-semibold">
-                          KSh. {p.amount.toLocaleString()}
+                          {formatCurrency(p.amount)}
                         </span>
                       </div>
                     ))}
                     <div className="flex justify-between text-xs font-bold pt-1">
                       <span className="text-gray-400">PAID:</span>
-                      <span className="text-emerald-400">KSh. {paid.toLocaleString()}</span>
+                      <span className="text-emerald-400">{formatCurrency(paid)}</span>
                     </div>
                     {bal > 0 && (
                       <div className="flex justify-between text-xs font-bold">
                         <span className="text-gray-400">BALANCE DUE:</span>
-                        <span className="text-pink-400">KSh. {bal.toLocaleString()}</span>
+                        <span className="text-pink-400">{formatCurrency(bal)}</span>
                       </div>
                     )}
                   </div>

@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { formatCurrency } from "@/utils/common";
 import {
   Package,
   AlertTriangle,
@@ -288,12 +289,12 @@ const StockTable = ({ stock, loading }) => {
                       </td>
                       <td className="px-4 py-4 text-right">
                         <span className="font-mono text-sm text-purple-400">
-                          KSh {(item.cost_price || 0).toFixed(2)}
+                          {formatCurrency((item.cost_price || 0))}
                         </span>
                       </td>
                       <td className="px-4 py-4 text-right">
                         <span className="font-mono font-semibold text-pink-400">
-                          KSh {totalValue.toFixed(2)}
+                          {formatCurrency(totalValue)}
                         </span>
                       </td>
                       <td className="px-4 py-4">
@@ -384,13 +385,13 @@ const StockTable = ({ stock, loading }) => {
                     <div className="bg-gray-900/40 rounded-lg p-3 border border-purple-500/10">
                       <p className="text-xs text-gray-400 mb-1">Cost Price</p>
                       <p className="text-sm font-mono font-semibold text-purple-400">
-                        KSh {(item.cost_price || 0).toFixed(2)}
+                        {formatCurrency((item.cost_price || 0))}
                       </p>
                     </div>
                     <div className="bg-gray-900/40 rounded-lg p-3 border border-purple-500/10">
                       <p className="text-xs text-gray-400 mb-1">Total Value</p>
                       <p className="text-sm font-mono font-semibold text-pink-400">
-                        KSh {totalValue.toFixed(2)}
+                        {formatCurrency(totalValue)}
                       </p>
                     </div>
                   </div>

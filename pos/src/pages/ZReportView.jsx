@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useZReport } from "@/hooks/useZReport";
 import { useZReportBills } from "@/hooks/useZReportBills";
-import { formatCurrency } from "@/utils/common";
+import { formatCurrency, titleCase } from "@/utils/common";
 import { localDateStr } from "@/utils/formatters";
 
 const yesterday = new Date();
@@ -286,7 +286,7 @@ const ZReportView = () => {
                                           <td className="px-6 py-2 text-gray-500">
                                             {isBillExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                           </td>
-                                          <td className="px-3 py-2 text-gray-200">{bill.customer_name || "—"}</td>
+                                          <td className="px-3 py-2 text-gray-200">{titleCase(bill.customer_name) || "—"}</td>
                                           <td className="px-3 py-2 text-gray-400">{bill.created_by_user?.name || "—"}</td>
                                           <td className={`px-3 py-2 text-right font-medium tabular-nums ${pmtColor(p.payment_type)}`}>{fmt(pmtAmount)}</td>
                                         </tr>
