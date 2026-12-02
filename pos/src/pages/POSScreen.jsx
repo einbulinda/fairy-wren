@@ -27,6 +27,8 @@ import { BillsService } from "../services/bills.service";
 import OpenBillsModal from "../components/bills/OpenBillsModal";
 import ProductGrid from "../components/products/ProductGrid";
 import QuantityPad from "../components/pos/QuantityPad";
+import TransferBillModal from "../components/bills/TransferBillModal";
+import { useBillOwners } from "../hooks/useBillOwners";
 import { ProductsService } from "../services/products.service";
 import PaymentModal from "../components/pos/PaymentModal";
 import CurrentBill from "../components/bills/CurrentBill";
@@ -100,6 +102,10 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
   const [showOpenBillsModal, setShowOpenBillsModal] = useState(false);
   const [showNewBillModal, setShowNewBillModal] = useState(false);
   const [newBillCustomerName, setNewBillCustomerName] = useState("");
+  // Waiter holding the table (the bill's owner); defaults to me
+  const [newBillOwnerId, setNewBillOwnerId] = useState(null);
+  const [transferMode, setTransferMode] = useState(null); // null | "request" | "pending"
+  const billOwners = useBillOwners();
   const [isCreatingBill, setIsCreatingBill] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
@@ -196,6 +202,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
 
   const handleStartNewBill = () => {
     setNewBillCustomerName("");
+    setNewBillOwnerId(user?.id ?? null);
     setShowNewBillModal(true);
   };
 
@@ -206,11 +213,17 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     }
     setIsCreatingBill(true);
     try {
-      const newBill = await createBill({ customer_name: newBillCustomerName.trim() });
+      const ownerId = newBillOwnerId || user?.id;
+      const newBill = await createBill({ customer_name: newBillCustomerName.trim(), owner_id: ownerId });
       setActiveBill(newBill);
       setCurrentRoundItems([]);
       setShowNewBillModal(false);
-      toast.success(`Bill created for ${titleCase(newBill.customer_name)}`);
+      const forOther = ownerId && ownerId !== user?.id;
+      toast.success(
+        `Bill created for ${titleCase(newBill.customer_name)}${
+          forOther ? ` (owner: ${titleCase(newBill.owner_user?.name)})` : ""
+        }`,
+      );
       await reloadBills();
     } catch (error) {
       toast.error("Failed to create bill");
@@ -218,7 +231,20 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     } finally {
       setIsCreatingBill(false);
     }
-  }, [newBillCustomerName, createBill, reloadBills]);
+  }, [newBillCustomerName, newBillOwnerId, user?.id, createBill, reloadBills]);
+
+  const liveBill = useMemo(() => {
+    if (!activeBill) return null;
+    const fresh = bills.find((b) => b.id === activeBill.id);
+    if (!fresh) return activeBill;
+    return {
+      ...activeBill,
+      owner_id: fresh.owner_id,
+      owner_user: fresh.owner_user,
+      pending_transfer: fresh.pending_transfer,
+      created_by_user: activeBill.created_by_user ?? fresh.created_by_user,
+    };
+  }, [activeBill, bills]);
 
   const handleSelectOpenBill = (bill) => {
     setActiveBill(bill);
@@ -818,12 +844,13 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                     {/* Full bill — visible when expanded */}
                     <div className="flex-1 min-h-0 overflow-hidden">
                       <CurrentBill
-                        bill={activeBill}
+                        bill={liveBill}
                         onClose={handleCloseView}
                         currentRoundItems={currentRoundItems}
                         onRemoveItem={handleRemoveItem}
                         onUpdateQuantity={handleUpdateQuantity}
                   onEditQuantity={openQtyForItem}
+                  onTransfer={setTransferMode}
                         onAddRound={handleAddRound}
                         onOpenPayment={handleOpenPaymentModal}
                         onVoidBill={handleVoidBill}
@@ -842,12 +869,13 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
             <div className="hidden lg:flex lg:flex-col w-96 xl:w-[420px] bg-gray-900/20 shrink-0 overflow-hidden">
               <div className="flex-1 overflow-y-auto">
                 <CurrentBill
-                  bill={activeBill}
+                  bill={liveBill}
                   onClose={handleCloseView}
                   currentRoundItems={currentRoundItems}
                   onRemoveItem={handleRemoveItem}
                   onUpdateQuantity={handleUpdateQuantity}
                   onEditQuantity={openQtyForItem}
+                  onTransfer={setTransferMode}
                   onAddRound={handleAddRound}
                   onOpenPayment={handleOpenPaymentModal}
                   onVoidBill={handleVoidBill}
@@ -879,6 +907,15 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       </div>
 
       {/* ── Modals ── */}
+      {transferMode && liveBill && (
+        <TransferBillModal
+          key={`${liveBill.id}-${transferMode}`}
+          bill={liveBill}
+          mode={transferMode === "pending" && liveBill.pending_transfer ? "pending" : "request"}
+          onClose={() => setTransferMode(null)}
+          onDone={reloadBills}
+        />
+      )}
       {qtyPad && (
         <QuantityPad
           key={`${qtyPad.product.id}-${qtyPad.mode}`}
@@ -921,7 +958,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       })()}
 
       {showReceiptModal && activeBill && (
-        <ReceiptModal bill={activeBill} onClose={() => setShowReceiptModal(false)} />
+        <ReceiptModal bill={liveBill} onClose={() => setShowReceiptModal(false)} />
       )}
 
       {showExchangeModal && activeBill && (
@@ -978,6 +1015,28 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                 className="w-full px-4 py-3 bg-gray-800/60 border border-purple-500/30 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 transition-all disabled:opacity-50"
                 aria-label="Customer name"
               />
+              <label className="block">
+                <span className="text-xs text-gray-400">Bill for (waiter holding the table)</span>
+                <select
+                  value={newBillOwnerId || user?.id || ""}
+                  onChange={(e) => setNewBillOwnerId(e.target.value)}
+                  disabled={isCreatingBill}
+                  className="mt-1 w-full px-3 py-2.5 bg-gray-800/60 border border-purple-500/30 rounded-lg text-white focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                  aria-label="Bill owner"
+                >
+                  {!billOwners.some((o) => o.id === user?.id) && user && (
+                    <option value={user.id}>{titleCase(user.name)} (me)</option>
+                  )}
+                  {billOwners
+                    .filter((o) => o.role !== "owner" || o.id === user?.id)
+                    .map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {titleCase(o.name)}
+                      {o.id === user?.id ? " (me)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <div className="flex gap-3">
                 <button
                   onClick={() => setShowNewBillModal(false)}

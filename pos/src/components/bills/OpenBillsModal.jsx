@@ -3,6 +3,9 @@ import { X, Search } from "lucide-react";
 import { calculateBillPaymentInfo } from "../../utils/calculations";
 import { formatCurrency, titleCase } from "@/utils/common";
 
+/** "Mine" = bills I own (the table's waiter), not just bills I typed in. */
+const ownedBy = (b, userId) => (b.owner_id ?? b.owner_user?.id ?? b.created_by_user?.id) === userId;
+
 /**
  * @param {object[]} props.bills
  * @param {string}  [props.mineUserId]  when set, an All / Mine switch shows only bills this user opened
@@ -12,11 +15,11 @@ const OpenBillsModal = ({ bills: allBills, onSelectBill, onClose, title, mineUse
   const [onlyMine, setOnlyMine] = useState(false);
 
   const mineCount = useMemo(
-    () => (mineUserId ? allBills.filter((b) => b.created_by_user?.id === mineUserId).length : 0),
+    () => (mineUserId ? allBills.filter((b) => ownedBy(b, mineUserId)).length : 0),
     [allBills, mineUserId],
   );
   const bills = useMemo(
-    () => (onlyMine && mineUserId ? allBills.filter((b) => b.created_by_user?.id === mineUserId) : allBills),
+    () => (onlyMine && mineUserId ? allBills.filter((b) => ownedBy(b, mineUserId)) : allBills),
     [allBills, onlyMine, mineUserId],
   );
 

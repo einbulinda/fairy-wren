@@ -1,5 +1,7 @@
 exports.CreateBillDTO = (payload) => ({
   customer_name: payload.customer_name || null,
+  // Waiter holding the table (defaults to the person entering the bill)
+  owner_id: payload.owner_id || null,
 });
 
 exports.AddRoundDTO = (payload) => ({

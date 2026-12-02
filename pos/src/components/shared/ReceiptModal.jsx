@@ -38,7 +38,7 @@ const ReceiptModal = ({ bill, onClose }) => {
         </div>
         <div className="thermal-row">
           <span>Served By:</span>
-          <span>{titleCase(bill.created_by_user.name)}</span>
+          <span>{titleCase(bill.owner_user?.name || bill.created_by_user?.name)}</span>
         </div>
         <div className="thermal-row">
           <span>Date:</span>
@@ -221,7 +221,7 @@ const ReceiptModal = ({ bill, onClose }) => {
                 <div className="flex justify-between text-xs">
                   <span className="text-gray-400">Served By:</span>
                   <span className="text-white">
-                    {titleCase(bill.created_by_user.name)}
+                    {titleCase(bill.owner_user?.name || bill.created_by_user?.name)}
                   </span>
                 </div>
                 <div className="flex justify-between text-xs">

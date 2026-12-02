@@ -23,10 +23,24 @@ function getBroadcast() {
 /* ---------- Bills ---------- */
 exports.createBill = async (payload, context) => {
   const dto = CreateBillDTO(payload);
+
+  // The bill belongs to the waiter holding the table; whoever enters it may
+  // be someone else. Default: the person entering it.
+  const ownerId = dto.owner_id || context.userId;
+  if (ownerId !== context.userId) {
+    const owner = await repo.findBillOwner(ownerId);
+    if (!owner) throw new Error("BILL_OWNER_INVALID");
+    // Owners are exempt from collection limits, so nobody else may put a
+    // bill (and its debt) in an Owner's name. A transfer to an Owner still
+    // works, because it needs that Owner's PIN or an Owner's approval.
+    if (owner.role === "owner") throw new Error("BILL_OWNER_IS_OWNER");
+  }
+
   const { data, error } = await repo.createBill({
     customer_name: dto.customer_name,
     status: "open",
     created_by: context.userId,
+    owner_id: ownerId,
   });
 
   if (error) throw new Error("FAILED_TO_CREATE_BILL");
@@ -314,7 +328,9 @@ const openBillDto = (b) => ({
   status: b.status,
   createdAt: b.created_at,
   billDate: b.bill_date,
-  servedBy: b.created_by_name,
+  servedBy: b.owner_name || b.created_by_name,
+  ownerId: b.owner_id,
+  enteredBy: b.created_by_name,
   total: r2(b.total),
   paid: r2(b.amount_paid),
   pending: r2(b.pending_amount),
@@ -509,3 +525,175 @@ exports.addRound = async (billId, payload, context) => {
 
   return { round, items };
 };
+
+/* ======================================================
+   BILL OWNERSHIP
+   A bill belongs to the waiter holding the table (owner_id), who carries
+   its debt. Changing the owner is a request that becomes final when the new
+   owner accepts with their PIN or an Owner (role) approves it in ERP,
+   whichever comes first (decide_bill_owner_transfer).
+   ====================================================== */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OPEN_STATUSES = ["open", "awaiting_confirmation"];
+const isOwnerRole = (context) => context?.role === "owner";
+
+/** Turn the SQL function's RAISE codes into mapped errors. */
+const TRANSFER_SQL_ERRORS = new Set([
+  "BILL_TRANSFER_NOT_FOUND",
+  "BILL_TRANSFER_NOT_PENDING",
+  "BILL_TRANSFER_BILL_CLOSED",
+  "BILL_TRANSFER_OWNER_CHANGED",
+  "BILL_TRANSFER_INVALID_DECISION",
+]);
+const mapTransferError = (err) => {
+  if (TRANSFER_SQL_ERRORS.has(err.message)) {
+    const e = new Error(err.message);
+    if (err.detail) e.details = [err.detail];
+    return e;
+  }
+  return err;
+};
+
+const logTransfer = (action, transfer, context, extra = {}) =>
+  auditRepo
+    .log({
+      entity: "bills",
+      entity_id: transfer.bill_id,
+      action,
+      performed_by: context.userId,
+      correlation_id: context.correlationId,
+      metadata: {
+        transfer_id: transfer.id,
+        from_owner: transfer.from_owner,
+        to_owner: transfer.to_owner,
+        ...extra,
+      },
+    })
+    .catch((err) => console.error("[BillsService] Audit log failed:", err.message));
+
+/** Staff a bill can be opened for or transferred to. */
+exports.listBillOwners = () => repo.listBillOwners();
+
+async function decide(transferId, decision, context, note) {
+  try {
+    return await repo.decideOwnerTransfer({ transferId, decision, decidedBy: context.userId, note });
+  } catch (err) {
+    throw mapTransferError(err);
+  }
+}
+
+/** Ask for a bill to move to another waiter. With the new owner's PIN it happens at once. */
+exports.requestOwnerTransfer = async (billId, payload = {}, context) => {
+  if (!UUID_RE.test(billId || "")) throw new Error("BILL_NOT_FOUND");
+  const bill = await repo.getBillOwnership(billId);
+  if (!bill) throw new Error("BILL_NOT_FOUND");
+  if (!OPEN_STATUSES.includes(bill.status)) throw new Error("BILL_TRANSFER_BILL_CLOSED");
+
+  const toOwner = payload.toUserId;
+  if (!UUID_RE.test(toOwner || "")) throw new Error("BILL_OWNER_INVALID");
+  if (toOwner === bill.owner_id) throw new Error("BILL_TRANSFER_SAME_OWNER");
+  if (!(await repo.findBillOwner(toOwner))) throw new Error("BILL_OWNER_INVALID");
+
+  // Check the PIN before creating anything, so a wrong PIN leaves no request behind.
+  let acceptedBy = null;
+  if (payload.pin) acceptedBy = await verifyNewOwnerPin(payload.pin, toOwner);
+
+  const note = typeof payload.note === "string" ? payload.note.trim().slice(0, 300) || null : null;
+  const transfer = await repo.createOwnerTransfer({
+    billId,
+    fromOwner: bill.owner_id,
+    toOwner,
+    requestedBy: context.userId,
+    note,
+  });
+  logTransfer("BILL_OWNER_TRANSFER_REQUESTED", transfer, context, { note });
+
+  if (!acceptedBy) {
+    await repo.touchBill(billId).catch(() => {});
+    return { transfer: { ...transfer }, status: "pending" };
+  }
+
+  const result = await decide(transfer.id, "accepted", { ...context, userId: acceptedBy }, "accepted with PIN at request");
+  logTransfer("BILL_OWNER_TRANSFER_ACCEPTED", transfer, { ...context, userId: acceptedBy });
+  return { transfer: { ...transfer, status: "accepted" }, status: "accepted", result };
+};
+
+/** The new owner accepts a pending transfer with their PIN. */
+exports.acceptOwnerTransfer = async (transferId, payload = {}, context) => {
+  if (!UUID_RE.test(transferId || "")) throw new Error("BILL_TRANSFER_NOT_FOUND");
+  const transfer = await repo.getOwnerTransfer(transferId);
+  if (!transfer) throw new Error("BILL_TRANSFER_NOT_FOUND");
+  if (transfer.status !== "pending") throw new Error("BILL_TRANSFER_NOT_PENDING");
+
+  const acceptedBy = await verifyNewOwnerPin(payload.pin, transfer.to_owner);
+  const result = await decide(transferId, "accepted", { ...context, userId: acceptedBy }, "accepted with PIN");
+  logTransfer("BILL_OWNER_TRANSFER_ACCEPTED", transfer, { ...context, userId: acceptedBy });
+  return result;
+};
+
+/** An Owner approves or rejects a pending transfer (ERP). */
+exports.decideOwnerTransferAsOwner = async (transferId, approve, payload = {}, context) => {
+  if (!isOwnerRole(context)) throw new Error("FORBIDDEN");
+  if (!UUID_RE.test(transferId || "")) throw new Error("BILL_TRANSFER_NOT_FOUND");
+  const transfer = await repo.getOwnerTransfer(transferId);
+  if (!transfer) throw new Error("BILL_TRANSFER_NOT_FOUND");
+
+  const note = typeof payload.note === "string" ? payload.note.trim().slice(0, 300) || null : null;
+  if (!approve && !note) throw new Error("BILL_TRANSFER_REASON_REQUIRED");
+
+  const result = await decide(transferId, approve ? "approved" : "rejected", context, note);
+  if (!approve) await repo.touchBill(transfer.bill_id).catch(() => {});
+  logTransfer(approve ? "BILL_OWNER_TRANSFER_APPROVED" : "BILL_OWNER_TRANSFER_REJECTED", transfer, context, { note });
+  return result;
+};
+
+/** Withdraw a pending request: whoever asked, either waiter involved, or an Owner. */
+exports.cancelOwnerTransfer = async (transferId, context) => {
+  if (!UUID_RE.test(transferId || "")) throw new Error("BILL_TRANSFER_NOT_FOUND");
+  const transfer = await repo.getOwnerTransfer(transferId);
+  if (!transfer) throw new Error("BILL_TRANSFER_NOT_FOUND");
+  const involved = [transfer.requested_by, transfer.from_owner, transfer.to_owner].includes(context.userId);
+  if (!involved && !isOwnerRole(context)) throw new Error("FORBIDDEN");
+
+  const result = await decide(transferId, "cancelled", context, "withdrawn");
+  await repo.touchBill(transfer.bill_id).catch(() => {});
+  logTransfer("BILL_OWNER_TRANSFER_CANCELLED", transfer, context);
+  return result;
+};
+
+exports.listOwnerTransfers = async (query = {}, context) => {
+  if (!isOwnerRole(context)) throw new Error("FORBIDDEN");
+  const status = query.status || "pending";
+  if (!["pending", "accepted", "approved", "rejected", "cancelled"].includes(status)) {
+    throw new Error("BILL_TRANSFER_INVALID_FILTER");
+  }
+  const limit = Math.min(500, Math.max(1, parseInt(query.limit, 10) || 200));
+  const rows = await repo.listOwnerTransfers({ status, limit });
+  return rows.map((r) => ({
+    id: r.id,
+    billId: r.bill_id,
+    status: r.status,
+    note: r.note,
+    createdAt: r.created_at,
+    decidedAt: r.decided_at,
+    decisionNote: r.decision_note,
+    invoiceNumber: r.invoice_number,
+    customerName: r.customer_name,
+    billStatus: r.bill_status,
+    total: r2(r.total),
+    balance: r2(r.balance_due),
+    fromUser: r.from_user,
+    toUser: r.to_user,
+    requestedBy: r.requested_by,
+    decidedBy: r.decided_by,
+  }));
+};
+
+/** The PIN must be the new owner's own. Returns their user id. */
+async function verifyNewOwnerPin(pin, toOwner) {
+  if (!pin) throw new Error("INVALID_CREDENTIALS");
+  const who = await authService.verifyPinForAction(String(pin), "pos_access");
+  if (who.id !== toOwner) throw new Error("BILL_TRANSFER_WRONG_PIN");
+  return who.id;
+}

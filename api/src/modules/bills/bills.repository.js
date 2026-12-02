@@ -1,5 +1,28 @@
 const pool = require("../../config/db");
 
+/**
+ * Owner of the bill (the waiter holding the table, who carries its debt),
+ * who entered it, and any ownership transfer waiting for acceptance.
+ * Sub-selects, so they work in grouped and plain queries alike.
+ */
+const OWNER_SQL = `
+        b.owner_id,
+        (SELECT json_build_object('id', ow.id, 'name', ow.name) FROM profiles ow WHERE ow.id = b.owner_id) AS owner_user,
+        (SELECT json_build_object(
+                  'id', t.id,
+                  'to_user', json_build_object('id', tu.id, 'name', tu.name),
+                  'requested_by', json_build_object('id', rq.id, 'name', rq.name),
+                  'note', t.note,
+                  'created_at', t.created_at)
+           FROM bill_owner_transfers t
+           JOIN profiles tu ON tu.id = t.to_owner
+           JOIN profiles rq ON rq.id = t.requested_by
+          WHERE t.bill_id = b.id AND t.status = 'pending'
+          LIMIT 1) AS pending_transfer`;
+
+const CREATED_BY_SQL = `
+        (SELECT json_build_object('id', cu.id, 'name', cu.name) FROM profiles cu WHERE cu.id = b.created_by) AS created_by_user`;
+
 /* ---------- Bills ---------- */
 
 exports.createBill = async (payload) => {
@@ -25,6 +48,8 @@ exports.createBill = async (payload) => {
     const selectSql = `
       SELECT
         b.id, b.invoice_number, b.customer_name, b.status, b.created_at, b.updated_at, b.created_by,
+        ${OWNER_SQL},
+        ${CREATED_BY_SQL},
         COALESCE(
           json_agg(
             json_build_object(
@@ -68,6 +93,8 @@ exports.findBillById = async (id) => {
     const sql = `
       SELECT
         b.*,
+        ${OWNER_SQL},
+        ${CREATED_BY_SQL},
         CASE WHEN c.id IS NOT NULL THEN json_build_object('id', c.id, 'name', c.name) ELSE NULL END AS customer_account,
         COALESCE(
           json_agg(
@@ -162,6 +189,7 @@ exports.listBills = async (filters = {}) => {
         CASE WHEN c.id IS NOT NULL THEN json_build_object('id', c.id, 'name', c.name) ELSE NULL END AS customer_account,
         json_build_object('id', cu.id, 'name', cu.name) AS created_by_user,
         json_build_object('id', uu.id, 'name', uu.name) AS updated_by_user,
+        ${OWNER_SQL},
         (
           SELECT COALESCE(json_agg(json_build_object(
             'id', r.id,
@@ -292,11 +320,12 @@ exports.listOpenBillsWithTotals = async () => {
   const { rows } = await pool.query(
     `SELECT b.id, b.invoice_number, b.customer_name, b.status, b.created_at,
             to_char(b.created_at AT TIME ZONE 'Africa/Nairobi', 'YYYY-MM-DD') AS bill_date,
-            bt.created_by_name, bt.total, bt.amount_paid, bt.pending_amount,
+            bt.created_by_name, ow.name AS owner_name, b.owner_id, bt.total, bt.amount_paid, bt.pending_amount,
             bt.balance_due, bt.payable_amount,
             stk.status AS stk_status, stk.created_at AS stk_at
      FROM bills b
      JOIN bill_totals bt ON bt.bill_id = b.id
+     LEFT JOIN profiles ow ON ow.id = b.owner_id
      LEFT JOIN LATERAL (
         SELECT r.status, r.created_at
         FROM mpesa_stk_requests r
@@ -453,4 +482,118 @@ exports.getNextRoundNumber = async (billId) => {
   } catch (error) {
     return 1;
   }
+};
+
+/* ---------- Ownership ---------- */
+
+/** Staff a bill can belong to: active users whose role has POS access. */
+exports.listBillOwners = async () => {
+  const { rows } = await pool.query(
+    `SELECT p.id, p.name, p.role
+     FROM profiles p
+     JOIN system_roles sr ON sr.code = p.role
+     WHERE p.active AND sr.active AND sr.permissions @> '["pos_access"]'::jsonb
+     ORDER BY p.name`,
+  );
+  return rows;
+};
+
+/** An active user who may own bills (POS access), or null. */
+exports.findBillOwner = async (userId) => {
+  const { rows } = await pool.query(
+    `SELECT p.id, p.name, p.role
+     FROM profiles p
+     JOIN system_roles sr ON sr.code = p.role
+     WHERE p.id = $1 AND p.active AND sr.active AND sr.permissions @> '["pos_access"]'::jsonb`,
+    [userId],
+  );
+  return rows[0] || null;
+};
+
+/** The bill's current owner and status. */
+exports.getBillOwnership = async (billId) => {
+  const { rows } = await pool.query(
+    "SELECT id, owner_id, status, customer_name, invoice_number FROM bills WHERE id = $1",
+    [billId],
+  );
+  return rows[0] || null;
+};
+
+/** Create a transfer request, replacing any pending one for the bill. */
+exports.createOwnerTransfer = async ({ billId, fromOwner, toOwner, requestedBy, note }) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE bill_owner_transfers
+       SET status = 'cancelled', decided_by = $2, decided_at = now(), decision_note = 'replaced by a new request'
+       WHERE bill_id = $1 AND status = 'pending'`,
+      [billId, requestedBy],
+    );
+    const { rows } = await client.query(
+      `INSERT INTO bill_owner_transfers (bill_id, from_owner, to_owner, requested_by, note)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [billId, fromOwner, toOwner, requestedBy, note],
+    );
+    await client.query("COMMIT");
+    return rows[0];
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+/** Bump updated_at so the bills trigger tells every till (pending transfer shown / gone). */
+exports.touchBill = async (billId) => {
+  await pool.query("UPDATE bills SET updated_at = now() WHERE id = $1", [billId]);
+};
+
+exports.getOwnerTransfer = async (id) => {
+  const { rows } = await pool.query("SELECT * FROM bill_owner_transfers WHERE id = $1", [id]);
+  return rows[0] || null;
+};
+
+/** accepted | approved | rejected | cancelled (first decision wins; see decide_bill_owner_transfer). */
+exports.decideOwnerTransfer = async ({ transferId, decision, decidedBy, note }) => {
+  const { rows } = await pool.query(
+    "SELECT decide_bill_owner_transfer($1, $2, $3, $4) AS result",
+    [transferId, decision, decidedBy, note ?? null],
+  );
+  return rows[0].result;
+};
+
+/** Transfers for the ERP (Owners): pending ones on bills still open, or recent history. */
+exports.listOwnerTransfers = async ({ status, limit }) => {
+  const params = [];
+  const where = [];
+  if (status === "pending") {
+    where.push("t.status = 'pending'", "b.status IN ('open', 'awaiting_confirmation')");
+  } else if (status) {
+    params.push(status);
+    where.push(`t.status = $${params.length}`);
+  }
+  params.push(limit);
+  const { rows } = await pool.query(
+    `SELECT t.id, t.bill_id, t.status, t.note, t.created_at, t.decided_at, t.decision_note,
+            b.invoice_number, b.customer_name, b.status AS bill_status,
+            bt.total, bt.balance_due,
+            json_build_object('id', fo.id, 'name', fo.name) AS from_user,
+            json_build_object('id', tu.id, 'name', tu.name) AS to_user,
+            json_build_object('id', rq.id, 'name', rq.name) AS requested_by,
+            CASE WHEN dc.id IS NULL THEN NULL ELSE json_build_object('id', dc.id, 'name', dc.name) END AS decided_by
+     FROM bill_owner_transfers t
+     JOIN bills b         ON b.id = t.bill_id
+     JOIN bill_totals bt  ON bt.bill_id = b.id
+     JOIN profiles fo     ON fo.id = t.from_owner
+     JOIN profiles tu     ON tu.id = t.to_owner
+     JOIN profiles rq     ON rq.id = t.requested_by
+     LEFT JOIN profiles dc ON dc.id = t.decided_by
+     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+     ORDER BY t.created_at DESC
+     LIMIT $${params.length}`,
+    params,
+  );
+  return rows;
 };

@@ -119,6 +119,7 @@ const BillRow = ({ bill, canPrompt, onPrompt, canVoid, onVoid }) => {
           Opened {fmtOpened(bill.createdAt)}
           {days > 0 && ` · ${days} day${days === 1 ? "" : "s"} ago`}
           {bill.servedBy && ` · ${titleCase(bill.servedBy)}`}
+          {bill.enteredBy && bill.enteredBy !== bill.servedBy && ` (entered by ${titleCase(bill.enteredBy)})`}
         </p>
         <p className="text-xs text-gray-400 mt-1">
           Total {formatCurrency(bill.total)}

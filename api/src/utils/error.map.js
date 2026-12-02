@@ -79,6 +79,17 @@ const ERROR_MAP = {
   FAILED_TO_FETCH_BILLS: { status: 500, message: "Failed to fetch bills" },
   INVALID_BILL_STATUS: { status: 400, message: "Invalid bill status" },
   INVALID_DATE_RANGE: { status: 400, message: "Choose a valid date range" },
+  BILL_OWNER_INVALID: { status: 400, message: "Choose an active POS user as the bill's owner" },
+  BILL_OWNER_IS_OWNER: { status: 400, message: "Bills can't be opened in an Owner's name. Choose the waiter holding the table." },
+  BILL_TRANSFER_SAME_OWNER: { status: 400, message: "The bill already belongs to that waiter" },
+  BILL_TRANSFER_NOT_FOUND: { status: 404, message: "Transfer request not found" },
+  BILL_TRANSFER_NOT_PENDING: { status: 409, message: "This transfer has already been decided" },
+  BILL_TRANSFER_BILL_CLOSED: { status: 409, message: "The bill is no longer open" },
+  BILL_TRANSFER_OWNER_CHANGED: { status: 409, message: "The bill changed owner meanwhile; send a new request" },
+  BILL_TRANSFER_WRONG_PIN: { status: 403, message: "That PIN is not the new owner's. The new owner must enter their own PIN." },
+  BILL_TRANSFER_REASON_REQUIRED: { status: 400, message: "Give a reason for rejecting the transfer" },
+  BILL_TRANSFER_INVALID_FILTER: { status: 400, message: "Unknown transfer status" },
+  BILL_TRANSFER_INVALID_DECISION: { status: 400, message: "Unknown decision" },
   FAILED_TO_UPDATE_BILL: { status: 500, message: "Failed to update bill" },
 
   // ===== ITEM EXCHANGE =====

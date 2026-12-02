@@ -99,3 +99,30 @@ exports.exchangeItem = async (req, res, next) => {
     next(err);
   }
 };
+
+/* ---------- Ownership ---------- */
+
+const handle = (fn, status = 200) => async (req, res, next) => {
+  try {
+    respond(res, status, await fn(req));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.listBillOwners = handle(() => service.listBillOwners());
+exports.requestOwnerTransfer = handle(
+  (req) => service.requestOwnerTransfer(req.params.id, req.body, buildContext(req)),
+  201,
+);
+exports.acceptOwnerTransfer = handle((req) =>
+  service.acceptOwnerTransfer(req.params.transferId, req.body, buildContext(req)),
+);
+exports.approveOwnerTransfer = handle((req) =>
+  service.decideOwnerTransferAsOwner(req.params.transferId, true, req.body, buildContext(req)),
+);
+exports.rejectOwnerTransfer = handle((req) =>
+  service.decideOwnerTransferAsOwner(req.params.transferId, false, req.body, buildContext(req)),
+);
+exports.cancelOwnerTransfer = handle((req) => service.cancelOwnerTransfer(req.params.transferId, buildContext(req)));
+exports.listOwnerTransfers = handle((req) => service.listOwnerTransfers(req.query, buildContext(req)));

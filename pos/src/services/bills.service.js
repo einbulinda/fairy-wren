@@ -34,6 +34,50 @@ export const BillsService = {
     }, signal);
   },
 
+  // GET /bills/owners → [{ id, name, role }] (active POS users a bill can belong to)
+  async owners() {
+    try {
+      const { data } = await api.get(`${BASE_PATH}/owners`);
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error loading staff.");
+    }
+  },
+
+  /**
+   * POST /bills/:id/transfer { toUserId, pin?, note? }
+   * With the new owner's PIN the bill moves at once; without, the request
+   * waits for their PIN or an Owner's approval in ERP.
+   */
+  async transferOwner(billId, payload) {
+    try {
+      const { data } = await api.post(`${BASE_PATH}/${billId}/transfer`, payload);
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error transferring the bill.");
+    }
+  },
+
+  // POST /bills/transfers/:id/accept { pin } (the new owner's own PIN)
+  async acceptTransfer(transferId, pin) {
+    try {
+      const { data } = await api.post(`${BASE_PATH}/transfers/${transferId}/accept`, { pin });
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error accepting the bill.");
+    }
+  },
+
+  // POST /bills/transfers/:id/cancel
+  async cancelTransfer(transferId) {
+    try {
+      const { data } = await api.post(`${BASE_PATH}/transfers/${transferId}/cancel`);
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error cancelling the transfer.");
+    }
+  },
+
   // GET /bills/open-summary?from&to → bills still open: carried forward / opened in range
   async openSummary(params = {}) {
     try {

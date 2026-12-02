@@ -21,7 +21,9 @@ import {
   ScrollText,
   UserCircle,
   MailOpen,
+  ClipboardCheck,
 } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 import fwLogo from "/fairy-logo-only.png";
 import { useState } from "react";
 
@@ -30,6 +32,8 @@ const navSections = [
     label: "Main",
     items: [
       { to: "/", icon: BarChart3, label: "Dashboard" },
+      // Owners decide bill transfers (and later collection plans)
+      { to: "/approvals", icon: ClipboardCheck, label: "Approvals", ownerOnly: true },
     ],
   },
   {
@@ -113,6 +117,8 @@ const NavItem = ({ item, onClose, minimized }) => {
 
 const Sidebar = ({ open, onClose, minimized, onToggleMinimized }) => {
   const [collapsed, setCollapsed] = useState({});
+  const { user } = useAuth();
+  const canSee = (item) => !item.ownerOnly || user?.role === "owner";
 
   const toggleSection = (label) => {
     setCollapsed((prev) => ({ ...prev, [label]: !prev[label] }));
@@ -179,7 +185,7 @@ const Sidebar = ({ open, onClose, minimized, onToggleMinimized }) => {
 
               {(minimized || !collapsed[section.label]) && (
                 <div className="space-y-0.5">
-                  {section.items.map((item) => (
+                  {section.items.filter(canSee).map((item) => (
                     <NavItem
                       key={item.to}
                       item={item}
