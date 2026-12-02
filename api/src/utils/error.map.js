@@ -46,6 +46,12 @@ const ERROR_MAP = {
     status: 409,
     message: "PIN already in use",
   },
+  INVALID_SETTINGS_DATA: { status: 400, message: "Check the settings values" },
+  EMAIL_REQUIRED: { status: 400, message: "Enter the user's email address" },
+  INVALID_EMAIL: { status: 400, message: "Enter a valid email address" },
+  EMAIL_ALREADY_IN_USE: { status: 409, message: "Another user already has this email address" },
+  INVALID_CREDIT_LIMIT: { status: 400, message: "Enter a credit limit of KSh 0 or more" },
+  CREDIT_LIMIT_OWNER_ONLY: { status: 403, message: "Only an Owner can set a user's credit limit" },
   USER_NOT_FOUND: {
     status: 404,
     message: "User not found",

@@ -10,13 +10,18 @@ import {
   Users,
   Shield,
   Target,
+  Mail,
+  AlertTriangle,
+  Wallet,
 } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
+import { useSettings } from "@/hooks/useSettings";
 import { useUsers, useCreateUser, useUpdateUser, useToggleUserStatus } from "@/hooks/useUsers";
 import { useSystemRoles } from "@/hooks/useSystemRoles";
 import { StaffTargetsTab, SystemRolesTab } from "./SettingsPage";
 import { MobileCard, MobileField, MobileCardList } from "@/components/shared/MobileCard";
 import PaginatedTable from "@/components/shared/PaginatedTable";
-import { fmtDate } from "@/utils/formatters";
+import { fmt, fmtDate } from "@/utils/formatters";
 import { inputCls } from "@/utils/constants";
 
 const ROLE_STYLES = {
@@ -26,7 +31,34 @@ const ROLE_STYLES = {
   waitress: "bg-green-500/20 text-green-400",
 };
 
-const EMPTY_FORM = { name: "", role: "", pin: "", confirmPin: "" };
+const EMPTY_FORM = { name: "", role: "", pin: "", confirmPin: "", email: "", creditLimit: "" };
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/** Credit limit cell: Owners are exempt; a revoked limit is flagged. */
+const LimitCell = ({ user }) => {
+  if (user.role === "owner") return <span className="text-xs text-surface-500">Exempt</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="text-surface-200">{fmt(user.credit_limit)}</span>
+      {user.credit_limit_revoked_at && (
+        <span
+          className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-red-500/20 text-red-300"
+          title={user.credit_limit_revoked_reason || "Limit revoked"}
+        >
+          Revoked
+        </span>
+      )}
+    </span>
+  );
+};
+
+const EmailCell = ({ user }) =>
+  user.email ? (
+    <span className="text-surface-300 text-xs break-all">{user.email}</span>
+  ) : (
+    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300">No email</span>
+  );
 
 const RoleBadge = ({ role }) => (
   <span
@@ -50,6 +82,11 @@ const UsersTab = () => {
   const [editTarget, setEditTarget] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [pinError, setPinError] = useState("");
+  const [formError, setFormError] = useState("");
+  const { user: me } = useAuth();
+  const isOwner = me?.role === "owner";
+  const { data: settings } = useSettings();
+  const defaultLimit = settings?.default_credit_limit ?? "5000";
 
   const { data: users = [], isLoading } = useUsers();
   const { data: systemRoles = [] } = useSystemRoles();
@@ -78,15 +115,24 @@ const UsersTab = () => {
 
   const openCreate = () => {
     setEditTarget(null);
-    setForm({ ...EMPTY_FORM, role: ROLES[0]?.value || "" });
+    setForm({ ...EMPTY_FORM, role: ROLES[0]?.value || "", creditLimit: String(defaultLimit) });
     setPinError("");
+    setFormError("");
     setPanelOpen(true);
   };
 
   const openEdit = (user) => {
     setEditTarget(user);
-    setForm({ name: user.name, role: user.role, pin: "", confirmPin: "" });
+    setForm({
+      name: user.name,
+      role: user.role,
+      pin: "",
+      confirmPin: "",
+      email: user.email || "",
+      creditLimit: String(Number(user.credit_limit ?? defaultLimit)),
+    });
     setPinError("");
+    setFormError("");
     setPanelOpen(true);
   };
 
@@ -98,6 +144,7 @@ const UsersTab = () => {
   const handleField = (field, value) => {
     setForm((f) => ({ ...f, [field]: value }));
     if (field === "pin" || field === "confirmPin") setPinError("");
+    else setFormError("");
   };
 
   const handleSubmit = (e) => {
@@ -121,8 +168,26 @@ const UsersTab = () => {
       }
     }
 
-    const payload = { name: form.name.trim(), role: form.role };
+    // Email: required for every user (Owners receive collection notifications).
+    const email = form.email.trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) {
+      setFormError("Enter a valid email address");
+      return;
+    }
+
+    const payload = { name: form.name.trim(), role: form.role, email };
     if (form.pin) payload.pin = form.pin;
+
+    // Credit limit: only Owners set it; Owner accounts are exempt.
+    if (isOwner && form.role !== "owner") {
+      const limit = Number(form.creditLimit);
+      if (form.creditLimit === "" || !Number.isFinite(limit) || limit < 0) {
+        setFormError("Enter a credit limit of KSh 0 or more");
+        return;
+      }
+      const unchanged = editTarget && Number(editTarget.credit_limit) === limit;
+      if (!unchanged) payload.credit_limit = limit;
+    }
 
     if (isCreate) {
       createMutation.mutate(payload, { onSuccess: closePanel });
@@ -155,6 +220,20 @@ const UsersTab = () => {
       label: "Role",
       sortable: true,
       render: (_val, user) => <RoleBadge role={user.role} />,
+    },
+    {
+      key: "email",
+      label: "Email",
+      sortable: true,
+      render: (_val, user) => <EmailCell user={user} />,
+    },
+    {
+      key: "credit_limit",
+      label: "Credit limit",
+      align: "right",
+      sortable: true,
+      sortFn: (a, b) => Number(a.credit_limit) - Number(b.credit_limit),
+      render: (_val, user) => <LimitCell user={user} />,
     },
     {
       key: "active",
@@ -353,6 +432,8 @@ const UsersTab = () => {
                       <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-surface-700 text-surface-400">Inactive</span>
                     )}
                   </div>
+                  <MobileField label="Email"><EmailCell user={user} /></MobileField>
+                  <MobileField label="Credit limit"><LimitCell user={user} /></MobileField>
                   <MobileField label="Member Since">{fmtDate(user.created_at)}</MobileField>
                 </MobileCard>
               ))}
@@ -360,6 +441,30 @@ const UsersTab = () => {
           )}
         </div>
       </div>
+
+      {/* Users without an email address (Owners need one for notifications) */}
+      {!isLoading &&
+        (() => {
+          const missing = users.filter((u) => u.active && !u.email);
+          if (missing.length === 0) return null;
+          const owners = missing.filter((u) => u.role === "owner");
+          return (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+              <div>
+                <p>
+                  {missing.length} active user{missing.length === 1 ? " has" : "s have"} no email address:{" "}
+                  {missing.map((u) => u.name).join(", ")}. Open each one and add it.
+                </p>
+                {owners.length > 0 && (
+                  <p className="text-xs mt-1 text-amber-300">
+                    Owners without an email won&apos;t receive approval and collection notifications.
+                  </p>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
       {/* Stats footer */}
       {!isLoading && (
@@ -418,6 +523,26 @@ const UsersTab = () => {
                 />
               </div>
 
+              {/* Email */}
+              <div>
+                <label className="block text-xs text-surface-400 mb-1">
+                  <Mail size={12} className="inline -mt-0.5 mr-1" />
+                  Email <span className="text-red-400">*</span>
+                </label>
+                <input
+                  type="email"
+                  value={form.email}
+                  onChange={(e) => handleField("email", e.target.value)}
+                  className={inputCls}
+                  placeholder="e.g. jane@example.com"
+                  autoComplete="off"
+                  required
+                />
+                <p className="text-[11px] text-surface-500 mt-1">
+                  Used to contact this user. Owners receive approval and collection notifications here.
+                </p>
+              </div>
+
               {/* Role */}
               <div>
                 <label className="block text-xs text-surface-400 mb-1">
@@ -437,6 +562,46 @@ const UsersTab = () => {
                   ))}
                 </select>
               </div>
+
+              {/* Credit limit */}
+              <div>
+                <label className="block text-xs text-surface-400 mb-1">
+                  <Wallet size={12} className="inline -mt-0.5 mr-1" />
+                  Credit limit (KSh) {form.role !== "owner" && <span className="text-red-400">*</span>}
+                </label>
+                {form.role === "owner" ? (
+                  <p className="text-xs text-surface-500 py-2">Owners are exempt from credit limits.</p>
+                ) : isOwner ? (
+                  <>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="1"
+                      value={form.creditLimit}
+                      onChange={(e) => handleField("creditLimit", e.target.value)}
+                      className={inputCls}
+                      required
+                    />
+                    <p className="text-[11px] text-surface-500 mt-1">
+                      The most this user may owe across the bills they hold before an Owner must approve their
+                      collection plan.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-surface-300 py-2">
+                    {fmt(editTarget ? editTarget.credit_limit : defaultLimit)}{" "}
+                    <span className="text-xs text-surface-500">(only an Owner can change it)</span>
+                  </p>
+                )}
+                {editTarget?.credit_limit_revoked_at && form.role !== "owner" && (
+                  <p className="text-xs text-red-300 mt-1">
+                    Limit revoked{editTarget.credit_limit_revoked_reason ? `: ${editTarget.credit_limit_revoked_reason}` : ""}.
+                  </p>
+                )}
+              </div>
+
+              {formError && <p className="text-xs text-red-400">{formError}</p>}
 
               {/* PIN section */}
               <div className="pt-1">

@@ -38,7 +38,8 @@ import {
   bulkUpdateUserTargets,
 } from "@/services/targets.service";
 import { useUsers } from "@/hooks/useUsers";
-import { useSettings, useUpdateSettings } from "@/hooks/useSettings";
+import { useSettings, useUpdateSettings, useOwnerRecipients, useSendOwnerTestEmail } from "@/hooks/useSettings";
+import { useAuth } from "@/hooks/useAuth";
 import {
   useAccountClasses,
   useCreateAccountClass,
@@ -255,7 +256,10 @@ const OrganisationTab = () => {
   const handleSave = () => {
     updateMutation.mutate(form, {
       onSuccess: () => toast.success("Settings saved"),
-      onError: () => toast.error("Failed to save settings"),
+      onError: (err) => {
+        const e = err?.response?.data?.error;
+        toast.error(e?.details?.[0] || e?.message || "Failed to save settings");
+      },
     });
   };
 
@@ -327,6 +331,118 @@ const OrganisationTab = () => {
           </div>
         </div>
       </div>
+
+      <CollectionPolicySection form={form} onChange={handleChange} />
+    </div>
+  );
+};
+
+/**
+ * Daily collection checkpoint policy and who gets its notifications.
+ * Saved with the rest of the form (Save Changes); the API checks the values.
+ */
+const CollectionPolicySection = ({ form, onChange }) => {
+  const { user } = useAuth();
+  const isOwner = user?.role === "owner";
+  const { data: recipients } = useOwnerRecipients(isOwner);
+  const testEmail = useSendOwnerTestEmail();
+
+  const sendTest = () =>
+    testEmail.mutate(undefined, {
+      onSuccess: (r) =>
+        r.sent
+          ? toast.success(`Test email sent to ${r.to.join(", ")}`)
+          : toast.error(`Not sent: ${r.error || "unknown error"}`),
+      onError: (err) => toast.error(err?.response?.data?.error?.message || "Could not send the test email"),
+    });
+
+  const field = (key, label, props, hint) => (
+    <div>
+      <label className={labelCls}>{label}</label>
+      <input className={inputCls} value={form[key] ?? ""} onChange={(e) => onChange(key, e.target.value)} {...props} />
+      {hint && <p className="text-xs text-surface-500 mt-1">{hint}</p>}
+    </div>
+  );
+
+  return (
+    <div className="mt-6 pt-6 border-t border-surface-700 space-y-6">
+      <div>
+        <h3 className="text-sm font-semibold text-surface-200 mb-1">Collection policy</h3>
+        <p className="text-xs text-surface-400 mb-4">
+          Rules for the daily collection checkpoint on the POS. Each waiter&apos;s credit limit is set under User
+          Management.
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {field(
+            "collection_cutoff_date",
+            "Cut-off date",
+            { type: "date" },
+            "Bills opened before this date count their settlement days from it.",
+          )}
+          {field(
+            "collection_max_days",
+            "Days to settle a bill",
+            { type: "number", min: 1, max: 30, step: 1 },
+            "Counted from the business day the bill was opened.",
+          )}
+          {field(
+            "collection_extension_max_days",
+            "Extension (days, once)",
+            { type: "number", min: 0, max: 30, step: 1 },
+            "One extension per bill, always approved by an Owner.",
+          )}
+          {field(
+            "business_day_start",
+            "Business day starts",
+            { type: "time" },
+            "The checkpoint opens at the first POS login after this time.",
+          )}
+          {field(
+            "business_day_end",
+            "Business day ends (next morning)",
+            { type: "time" },
+            "Bills between this time and the start belong to the night that just ended.",
+          )}
+          {field(
+            "default_credit_limit",
+            "Default credit limit (KSh)",
+            { type: "number", min: 0, step: 1 },
+            "Pre-filled when creating a user.",
+          )}
+        </div>
+      </div>
+
+      {isOwner && (
+        <div>
+          <h3 className="text-sm font-semibold text-surface-200 mb-1">Notifications</h3>
+          <p className="text-xs text-surface-400 mb-3">
+            Approval and collection alerts are emailed from admin@ to every Owner with an email address.
+          </p>
+          <div className="rounded-xl border border-surface-700 bg-surface-800/50 p-4 space-y-2 text-sm">
+            {(recipients?.withEmail || []).map((o) => (
+              <p key={o.id} className="text-surface-200">
+                {o.name} · <span className="text-surface-400">{o.email}</span>
+              </p>
+            ))}
+            {(recipients?.withoutEmail || []).map((o) => (
+              <p key={o.id} className="text-amber-300">
+                {o.name} · no email address (add it under User Management)
+              </p>
+            ))}
+            {recipients && recipients.withEmail.length === 0 && recipients.withoutEmail.length === 0 && (
+              <p className="text-surface-500">No active Owners.</p>
+            )}
+            <button
+              type="button"
+              onClick={sendTest}
+              disabled={testEmail.isPending || !recipients?.withEmail?.length}
+              className="mt-2 inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-700 hover:bg-surface-600 text-sm disabled:opacity-50"
+            >
+              {testEmail.isPending && <Loader2 size={14} className="animate-spin" />} Send test email
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

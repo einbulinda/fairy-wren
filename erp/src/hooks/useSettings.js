@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { fetchSettings, updateSettings } from "@/services/settings.service";
+import { fetchSettings, updateSettings, fetchOwnerRecipients, sendOwnerTestEmail } from "@/services/settings.service";
 
 export const useSettings = () => {
   return useQuery({
@@ -18,3 +18,13 @@ export const useUpdateSettings = () => {
     },
   });
 };
+
+export const useOwnerRecipients = (enabled = true) =>
+  useQuery({
+    queryKey: ["owner-recipients"],
+    queryFn: fetchOwnerRecipients,
+    enabled,
+    staleTime: 60 * 1000,
+  });
+
+export const useSendOwnerTestEmail = () => useMutation({ mutationFn: sendOwnerTestEmail });

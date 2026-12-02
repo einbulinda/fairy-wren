@@ -12,7 +12,7 @@ exports.findAll = async (filters = {}) => {
 
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
     const { rows } = await pool.query(
-      `SELECT id, name, role, active, created_at FROM profiles ${where} ORDER BY name`,
+      `SELECT id, name, role, active, created_at, email, credit_limit, credit_limit_revoked_at, credit_limit_revoked_reason FROM profiles ${where} ORDER BY name`,
       params
     );
     return { data: rows, error: null };
@@ -24,7 +24,7 @@ exports.findAll = async (filters = {}) => {
 exports.findById = async (id) => {
   try {
     const { rows } = await pool.query(
-      "SELECT id, name, role, active, created_at FROM profiles WHERE id = $1",
+      "SELECT id, name, role, active, created_at, email, credit_limit, credit_limit_revoked_at, credit_limit_revoked_reason FROM profiles WHERE id = $1",
       [id]
     );
     return { data: rows[0] || null, error: null };
