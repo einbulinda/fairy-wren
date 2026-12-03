@@ -4,8 +4,12 @@ import { apiErrorMessage } from "@/services/mpesa.service";
 import { fetchBillTransfers } from "@/services/billTransfers.service";
 import {
   decideCheckpoint,
+  decideRecovery,
   fetchCollectionApprovals,
   fetchCollectionPendingCount,
+  fetchRecoveries,
+  fetchRecoveriesCount,
+  restoreCreditLimit,
 } from "@/services/collections.service";
 
 /** Checkpoints for the Owners; the waiting list refreshes every 30 s. */
@@ -17,13 +21,17 @@ export const useCollectionApprovals = (status = "pending") =>
     staleTime: 15 * 1000,
   });
 
-/** Waiting checkpoints + waiting bill transfers (sidebar badge). Owners only. */
+/** Waiting checkpoints + bill transfers + recoveries to confirm (sidebar badge). Owners only. */
 export const usePendingApprovalCount = (enabled) =>
   useQuery({
     queryKey: ["approvals-pending-count"],
     queryFn: async () => {
-      const [cp, transfers] = await Promise.all([fetchCollectionPendingCount(), fetchBillTransfers("pending")]);
-      return (cp?.pending || 0) + (transfers?.length || 0);
+      const [cp, transfers, rec] = await Promise.all([
+        fetchCollectionPendingCount(),
+        fetchBillTransfers("pending"),
+        fetchRecoveriesCount(),
+      ]);
+      return (cp?.pending || 0) + (transfers?.length || 0) + (rec?.proposed || 0);
     },
     enabled,
     refetchInterval: 60 * 1000,
@@ -47,5 +55,48 @@ export const useDecideCheckpoint = () => {
       toast.error(apiErrorMessage(err, "Could not save the decision"));
       qc.invalidateQueries({ queryKey: ["collection-approvals"] });
     },
+  });
+};
+
+export const useRecoveries = (status = "proposed") =>
+  useQuery({
+    queryKey: ["recoveries", status],
+    queryFn: () => fetchRecoveries(status),
+    refetchInterval: status === "proposed" ? 60 * 1000 : false,
+    staleTime: 15 * 1000,
+  });
+
+const RECOVERY_DONE = { confirm: "Recovery confirmed for payroll", deducted: "Marked as deducted", cancel: "Recovery cancelled" };
+
+export const useDecideRecovery = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: decideRecovery,
+    onSuccess: (_r, vars) => {
+      toast.success(RECOVERY_DONE[vars.action] || "Saved");
+      qc.invalidateQueries({ queryKey: ["recoveries"] });
+      qc.invalidateQueries({ queryKey: ["approvals-pending-count"] });
+    },
+    onError: (err) => {
+      toast.error(apiErrorMessage(err, "Could not save"));
+      qc.invalidateQueries({ queryKey: ["recoveries"] });
+    },
+  });
+};
+
+export const useRestoreCreditLimit = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: restoreCreditLimit,
+    onSuccess: (r) => {
+      toast.success(
+        r.uncoveredLapsed
+          ? `Limit restored, but ${r.uncoveredLapsed} lapsed bill${r.uncoveredLapsed === 1 ? "" : "s"} without a confirmed recovery will revoke it again`
+          : "Credit limit restored",
+        { duration: r.uncoveredLapsed ? 8000 : 4000 },
+      );
+      qc.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (err) => toast.error(apiErrorMessage(err, "Could not restore the limit")),
   });
 };

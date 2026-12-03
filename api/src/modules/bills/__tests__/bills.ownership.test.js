@@ -5,6 +5,7 @@ jest.mock("../../inventory/services/inventory.sale.service");
 jest.mock("../../mpesa/mpesa.repository", () => ({ billHasActiveAllocations: jest.fn() }));
 jest.mock("../../auth/auth.service", () => ({ verifyPinForAction: jest.fn() }));
 jest.mock("../../../websocket/socket.server", () => ({ broadcast: jest.fn() }));
+jest.mock("../../collections/collections.service", () => ({ assertCanServe: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("../../../utils/ownerMail", () => ({ sendToOwners: jest.fn().mockResolvedValue({ sent: true }), erpUrl: (p) => p }));
 
 const repo = require("../bills.repository");

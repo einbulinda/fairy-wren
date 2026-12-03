@@ -61,8 +61,14 @@ function billState(bill, today, policy) {
   const due = bill.extended_until || bill.base_due;
   const extended = !!bill.extended_until;
   const daysLeft = daysBetween(today, due);
+  // Past due: "overdue" until the extension window closes (an extension can
+  // still be asked for); "lapsed" after an extension's date or once the window
+  // has passed without one (stage 5 acts on lapses).
   let state = "ok";
-  if (daysLeft < 0) state = extended || policy.extensionDays <= 0 ? "lapsed" : "overdue";
+  if (daysLeft < 0) {
+    const windowClosed = daysBetween(today, addDays(due, policy.extensionDays)) < 0;
+    state = extended || policy.extensionDays <= 0 || windowClosed ? "lapsed" : "overdue";
+  }
   const latestAllowed =
     state === "ok" ? due : state === "overdue" ? addDays(due, policy.extensionDays) : addDays(today, policy.maxDays);
   return { due, extended, daysLeft, state, latestAllowed };
@@ -148,6 +154,15 @@ exports.getStatus = async (context) => {
 
   if (user.role === "owner") return { ...base, state: "exempt", required: false, blocking: false };
   if (policy.mode === "off") return { ...base, state: "off", required: false, blocking: false };
+
+  // Enforce: apply lapses for this user now, so a revocation shows at once.
+  if (policy.mode === "enforce") {
+    const changes = await repo.enforceLapses(user.id);
+    if (changes.length) {
+      notifyOwnersOfLapses(changes).catch(() => {});
+      Object.assign(user, await repo.getUser(user.id));
+    }
+  }
 
   const [checkpointRow, ownedRows, previousRows] = await Promise.all([
     repo.getCheckpoint(user.id, today),
@@ -459,4 +474,179 @@ exports.decide = async (checkpointId, body = {}, context) => {
 exports.countPending = async (context) => {
   if (!isOwnerRole(context)) throw fail("FORBIDDEN");
   return { pending: await repo.countPending() };
+};
+
+/* ======================================================
+   LAPSES, LIMITS AND RECOVERIES (stage 5)
+   ====================================================== */
+
+/** Email the Owners about new lapses: revoked limits and proposed recoveries. */
+async function notifyOwnersOfLapses(changes) {
+  for (const c of changes) {
+    const bills = c.bills || [];
+    const total = bills.reduce((t, b) => t + Number(b.owed || 0), 0);
+    await ownerMail.sendToOwners({
+      subject: c.revoked_now
+        ? `Credit limit revoked: ${c.user_name} (${formatKsh(total)} past its final date)`
+        : `Payroll recovery proposed: ${c.user_name} (${formatKsh(total)})`,
+      heading: c.revoked_now ? `${c.user_name}'s credit limit has been revoked` : `Payroll recovery for ${c.user_name}`,
+      lines: [
+        ...bills.map(
+          (b) => `${b.invoice_number}${b.customer_name ? ` (${b.customer_name})` : ""}: ${formatKsh(b.owed)} still owed after ${b.deadline}.`,
+        ),
+        c.revoked_now ? `${c.user_name} can't use the POS until an Owner restores the limit.` : "",
+        "Confirm or cancel the payroll recovery in ERP.",
+      ].filter(Boolean),
+      actionUrl: ownerMail.erpUrl("/approvals?tab=recoveries"),
+      actionLabel: "Review in ERP",
+    });
+  }
+}
+
+/** Scheduled check (every 10 minutes): act on lapses, in enforce mode only. */
+exports.sweepLapses = async () => {
+  if ((await repo.getMode()) !== "enforce") return [];
+  const changes = await repo.enforceLapses(null);
+  if (changes.length) {
+    await auditRepo
+      .log({
+        entity: "collection_checkpoints",
+        entity_id: null,
+        action: "COLLECTION_LAPSES_ENFORCED",
+        performed_by: null,
+        metadata: {
+          users: changes.map((c) => ({ user: c.user_name, revoked: c.revoked_now, bills: (c.bills || []).length })),
+        },
+      })
+      .catch(() => {});
+    await notifyOwnersOfLapses(changes).catch(() => {});
+  }
+  return changes;
+};
+
+/**
+ * Enforce mode: a user whose limit is revoked can't open bills or add rounds,
+ * and nobody can open a bill in their name. Throws CREDIT_LIMIT_REVOKED.
+ */
+exports.assertCanServe = async (userIds) => {
+  const ids = [...new Set((userIds || []).filter(Boolean))];
+  if (!ids.length || (await repo.getMode()) !== "enforce") return;
+  for (const id of ids) {
+    const u = await repo.getUser(id);
+    if (u && u.role !== "owner" && u.credit_limit_revoked_at) {
+      throw fail("CREDIT_LIMIT_REVOKED", `${u.name}: contact the system administrators for clearance`);
+    }
+  }
+};
+
+/** POST /collections/users/:id/restore-limit { note, creditLimit? } (Owners) */
+exports.restoreLimit = async (userId, body = {}, context) => {
+  if (!isOwnerRole(context)) throw fail("FORBIDDEN");
+  if (!UUID_RE.test(userId || "")) throw fail("USER_NOT_FOUND");
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
+  if (note.length < 3) throw fail("COLLECTION_REASON_REQUIRED", "Say why the limit is restored");
+  let creditLimit;
+  if (body.creditLimit !== undefined && body.creditLimit !== null && body.creditLimit !== "") {
+    creditLimit = Number(body.creditLimit);
+    if (!Number.isFinite(creditLimit) || creditLimit < 0) throw fail("INVALID_CREDIT_LIMIT");
+  }
+  const before = await repo.getUser(userId);
+  if (!before) throw fail("USER_NOT_FOUND");
+
+  const result = await repo.restoreLimit({ userId, creditLimit });
+  await auditRepo
+    .log({
+      entity: "profiles",
+      entity_id: userId,
+      action: "CREDIT_LIMIT_RESTORED",
+      performed_by: context.userId,
+      correlation_id: context.correlationId,
+      metadata: {
+        note,
+        was_revoked: !!before.credit_limit_revoked_at,
+        revoked_reason: before.credit_limit_revoked_reason,
+        credit_limit: result.user.credit_limit,
+        uncovered_lapsed_bills: result.uncoveredLapsed,
+      },
+    })
+    .catch(() => {});
+  return { user: { ...result.user, credit_limit: r2(result.user.credit_limit) }, uncoveredLapsed: result.uncoveredLapsed };
+};
+
+const RECOVERY_FILTERS = {
+  proposed: ["proposed"],
+  confirmed: ["confirmed"],
+  deducted: ["deducted"],
+  cancelled: ["cancelled"],
+};
+
+/** GET /collections/recoveries?status=proposed|confirmed|deducted|cancelled (Owners) */
+exports.listRecoveries = async (query = {}, context) => {
+  if (!isOwnerRole(context)) throw fail("FORBIDDEN");
+  const statuses = RECOVERY_FILTERS[query.status || "proposed"];
+  if (!statuses) throw fail("COLLECTION_INVALID_FILTER");
+  const limit = Math.min(500, Math.max(1, parseInt(query.limit, 10) || 200));
+  const rows = await repo.listRecoveries({ statuses, limit });
+  return rows.map((r) => ({
+    id: r.id,
+    status: r.status,
+    amount: r2(r.amount),
+    owedNow: r2(r.owed_now),
+    reason: r.reason,
+    deadline: r.deadline,
+    payrollPeriod: r.payroll_period,
+    note: r.note,
+    createdAt: r.created_at,
+    decidedAt: r.decided_at,
+    decidedBy: r.decided_by,
+    user: r.user,
+    bill: {
+      id: r.bill_id,
+      invoiceNumber: r.invoice_number,
+      customerName: r.customer_name,
+      status: r.bill_status,
+      opened: r.opened,
+    },
+  }));
+};
+
+const RECOVERY_ACTIONS = {
+  confirm: { from: ["proposed"], to: "confirmed" },
+  deducted: { from: ["confirmed"], to: "deducted" },
+  cancel: { from: ["proposed", "confirmed"], to: "cancelled" },
+};
+
+/**
+ * POST /collections/recoveries/:id/{confirm|deducted|cancel} (Owners)
+ * confirm: recover through payroll (the bill no longer revokes the limit);
+ * deducted: done, with the payroll period; cancel: not recovered, with a reason.
+ */
+exports.decideRecovery = async (id, action, body = {}, context) => {
+  if (!isOwnerRole(context)) throw fail("FORBIDDEN");
+  const rule = RECOVERY_ACTIONS[action];
+  if (!rule || !UUID_RE.test(id || "")) throw fail("RECOVERY_NOT_FOUND");
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) || null : null;
+  const payrollPeriod = typeof body.payrollPeriod === "string" ? body.payrollPeriod.trim().slice(0, 20) || null : null;
+  if (action === "cancel" && !note) throw fail("COLLECTION_REASON_REQUIRED", "Say why it won't be recovered");
+  if (action === "deducted" && !payrollPeriod) throw fail("RECOVERY_PERIOD_REQUIRED");
+
+  const row = await repo.decideRecovery({ id, from: rule.from, to: rule.to, ownerId: context.userId, note, payrollPeriod });
+  if (!row) throw fail("RECOVERY_ALREADY_DECIDED");
+
+  await auditRepo
+    .log({
+      entity: "staff_debt_recoveries",
+      entity_id: id,
+      action: `RECOVERY_${rule.to.toUpperCase()}`,
+      performed_by: context.userId,
+      correlation_id: context.correlationId,
+      metadata: { user_id: row.user_id, bill_id: row.bill_id, amount: row.amount, note, payroll_period: payrollPeriod },
+    })
+    .catch(() => {});
+  return { id: row.id, status: row.status };
+};
+
+exports.countRecoveriesToConfirm = async (context) => {
+  if (!isOwnerRole(context)) throw fail("FORBIDDEN");
+  return { proposed: await repo.countRecoveriesToConfirm() };
 };

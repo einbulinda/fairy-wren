@@ -43,6 +43,9 @@ reorderScheduler.start();
 // Expire M-Pesa Express prompts nobody answered
 require("./modules/mpesa/stk.scheduler").start();
 
+// Collection lapses: revoke limits, propose payroll recoveries (enforce mode)
+require("./modules/collections/collections.scheduler").start();
+
 // Handle graceful shutdown
 process.on("SIGTERM", () => {
   console.log("SIGTERM received, shutting down gracefully");

@@ -43,3 +43,19 @@ exports.submit = async (req, res, next) => {
     next(err);
   }
 };
+
+const run = (fn, status = 200) => async (req, res, next) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    respond(res, status, await fn(req));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.restoreLimit = run((req) => service.restoreLimit(req.params.id, req.body, buildContext(req)));
+exports.listRecoveries = run((req) => service.listRecoveries(req.query, buildContext(req)));
+exports.countRecoveries = run((req) => service.countRecoveriesToConfirm(buildContext(req)));
+exports.decideRecovery = run((req) =>
+  service.decideRecovery(req.params.id, req.params.action, req.body, buildContext(req)),
+);

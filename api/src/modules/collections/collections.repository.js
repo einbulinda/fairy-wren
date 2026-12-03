@@ -299,3 +299,85 @@ exports.decide = async ({ checkpointId, ownerId, decisions, note }) => {
     client.release();
   }
 };
+
+/* ======================================================
+   LAPSES, LIMITS AND RECOVERIES (stage 5)
+   ====================================================== */
+
+/** Run the lapse rules (one user, or everyone). Returns what changed per user. */
+exports.enforceLapses = async (userId = null) => {
+  const { rows } = await pool.query("SELECT enforce_collection_lapses($1) AS result", [userId]);
+  return rows[0].result || [];
+};
+
+exports.getMode = async () => {
+  const { rows } = await pool.query("SELECT value FROM settings WHERE key = 'collection_checkpoint_mode'");
+  return rows[0]?.value || "record";
+};
+
+/**
+ * Restore a revoked limit (optionally with a new amount). Returns the user and
+ * how many lapsed bills are still not covered by a confirmed recovery (they
+ * will revoke the limit again at the next check).
+ */
+exports.restoreLimit = async ({ userId, creditLimit }) => {
+  const { rows } = await pool.query(
+    `UPDATE profiles
+     SET credit_limit_revoked_at = NULL, credit_limit_revoked_reason = NULL, credit_limit_revoked_by = NULL,
+         credit_limit = COALESCE($2, credit_limit)
+     WHERE id = $1
+     RETURNING id, name, role, credit_limit`,
+    [userId, creditLimit ?? null],
+  );
+  if (!rows[0]) return null;
+  const { rows: left } = await pool.query(
+    `SELECT count(*)::int AS n
+     FROM bills b JOIN bill_totals bt ON bt.bill_id = b.id
+     WHERE b.owner_id = $1 AND b.status IN ('open', 'awaiting_confirmation') AND bt.payable_amount >= 1
+       AND business_date(now()) > bill_collection_final_deadline(b.created_at, b.collection_extended_until)
+       AND NOT EXISTS (SELECT 1 FROM staff_debt_recoveries r
+                        WHERE r.bill_id = b.id AND r.status IN ('confirmed', 'deducted'))`,
+    [userId],
+  );
+  return { user: rows[0], uncoveredLapsed: left[0].n };
+};
+
+exports.listRecoveries = async ({ statuses, limit }) => {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.status, r.amount, r.reason, r.deadline::text AS deadline, r.payroll_period, r.note,
+            r.created_at, r.decided_at,
+            json_build_object('id', u.id, 'name', u.name, 'role', u.role,
+                              'revoked', u.credit_limit_revoked_at IS NOT NULL) AS "user",
+            CASE WHEN d.id IS NULL THEN NULL ELSE json_build_object('id', d.id, 'name', d.name) END AS decided_by,
+            b.id AS bill_id, b.invoice_number, b.customer_name, b.status AS bill_status,
+            business_date(b.created_at)::text AS opened, bt.payable_amount AS owed_now
+     FROM staff_debt_recoveries r
+     JOIN profiles u ON u.id = r.user_id
+     JOIN bills b    ON b.id = r.bill_id
+     JOIN bill_totals bt ON bt.bill_id = b.id
+     LEFT JOIN profiles d ON d.id = r.decided_by
+     WHERE r.status = ANY($1)
+     ORDER BY r.created_at DESC
+     LIMIT $2`,
+    [statuses, limit],
+  );
+  return rows;
+};
+
+exports.countRecoveriesToConfirm = async () => {
+  const { rows } = await pool.query("SELECT count(*)::int AS n FROM staff_debt_recoveries WHERE status = 'proposed'");
+  return rows[0].n;
+};
+
+/** Move a recovery along: proposed → confirmed | cancelled; confirmed → deducted | cancelled. */
+exports.decideRecovery = async ({ id, from, to, ownerId, note, payrollPeriod }) => {
+  const { rows } = await pool.query(
+    `UPDATE staff_debt_recoveries
+     SET status = $3, decided_by = $4, decided_at = now(),
+         note = COALESCE($5, note), payroll_period = COALESCE($6, payroll_period)
+     WHERE id = $1 AND status = ANY($2)
+     RETURNING id, user_id, bill_id, amount, status`,
+    [id, from, to, ownerId, note ?? null, payrollPeriod ?? null],
+  );
+  return rows[0] || null;
+};

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useSettings } from "@/hooks/useSettings";
+import { useRestoreCreditLimit } from "@/hooks/useCollectionApprovals";
 import { useUsers, useCreateUser, useUpdateUser, useToggleUserStatus } from "@/hooks/useUsers";
 import { useSystemRoles } from "@/hooks/useSystemRoles";
 import { StaffTargetsTab, SystemRolesTab } from "./SettingsPage";
@@ -50,6 +51,35 @@ const LimitCell = ({ user }) => {
         </span>
       )}
     </span>
+  );
+};
+
+/** Owners: lift a revoked limit (a reason is kept in the audit trail). */
+const RestoreLimit = ({ user, onDone }) => {
+  const [note, setNote] = useState("");
+  const restore = useRestoreCreditLimit();
+  return (
+    <div className="mt-2 rounded-lg border border-red-500/30 bg-red-500/5 p-3 space-y-2">
+      <p className="text-xs text-surface-300">
+        Restoring lets {user.name} use the POS again. Lapsed bills without a confirmed payroll recovery will revoke it
+        again at the next check (Approvals → Recoveries).
+      </p>
+      <input
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        maxLength={500}
+        placeholder="Reason (required), e.g. debt agreed through payroll"
+        className="w-full bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm text-white placeholder-surface-500"
+      />
+      <button
+        type="button"
+        onClick={() => restore.mutate({ id: user.id, note: note.trim() }, { onSuccess: onDone })}
+        disabled={restore.isPending || note.trim().length < 3}
+        className="px-3 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-semibold disabled:opacity-40"
+      >
+        {restore.isPending ? "Restoring…" : "Restore limit"}
+      </button>
+    </div>
   );
 };
 
@@ -595,9 +625,12 @@ const UsersTab = () => {
                   </p>
                 )}
                 {editTarget?.credit_limit_revoked_at && form.role !== "owner" && (
-                  <p className="text-xs text-red-300 mt-1">
-                    Limit revoked{editTarget.credit_limit_revoked_reason ? `: ${editTarget.credit_limit_revoked_reason}` : ""}.
-                  </p>
+                  <>
+                    <p className="text-xs text-red-300 mt-1">
+                      Limit revoked{editTarget.credit_limit_revoked_reason ? `: ${editTarget.credit_limit_revoked_reason}` : ""}.
+                    </p>
+                    {isOwner && <RestoreLimit user={editTarget} onDone={closePanel} />}
+                  </>
                 )}
               </div>
 

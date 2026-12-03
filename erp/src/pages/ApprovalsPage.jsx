@@ -10,8 +10,14 @@ import {
   ShieldAlert,
   Wallet,
   XCircle,
+  HandCoins,
 } from "lucide-react";
-import { useCollectionApprovals, useDecideCheckpoint } from "@/hooks/useCollectionApprovals";
+import {
+  useCollectionApprovals,
+  useDecideCheckpoint,
+  useDecideRecovery,
+  useRecoveries,
+} from "@/hooks/useCollectionApprovals";
 import { useAuth } from "@/hooks/useAuth";
 import { useApproveBillTransfer, useBillTransfers, useRejectBillTransfer } from "@/hooks/useBillTransfers";
 import { fmt, fmtDateTime } from "@/utils/formatters";
@@ -457,15 +463,176 @@ const CollectionsPanel = () => {
 };
 
 /* ======================================================
+   PAYROLL RECOVERIES (lapsed bills)
+   ====================================================== */
+
+const REC_TABS = [
+  { key: "proposed", label: "To confirm" },
+  { key: "confirmed", label: "Confirmed" },
+  { key: "deducted", label: "Deducted" },
+  { key: "cancelled", label: "Cancelled" },
+];
+
+/** Payroll period label for this month, e.g. "Dec 2026". */
+const thisPeriod = () =>
+  new Date().toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "Africa/Nairobi" });
+
+const RecoveryRow = ({ r, decide, busy }) => {
+  const [mode, setMode] = useState(null); // null | "cancel" | "deducted"
+  const [note, setNote] = useState("");
+  const [period, setPeriod] = useState(thisPeriod());
+  const paidSince = r.owedNow < r.amount;
+
+  return (
+    <div className="bg-surface-800/50 border border-surface-700 rounded-xl p-4 space-y-3">
+      <div className="flex flex-col sm:flex-row sm:items-start gap-3">
+        <div className="flex-1 min-w-0">
+          <p className="font-semibold text-white flex items-center gap-2 flex-wrap">
+            {titleCase(r.user?.name)}
+            {r.user?.revoked && (
+              <span className="px-2 py-0.5 rounded-full text-[11px] bg-red-500/20 text-red-300">Limit revoked</span>
+            )}
+          </p>
+          <p className="text-sm text-surface-300 mt-0.5">
+            {titleCase(r.bill.customerName) || "—"} <span className="font-mono text-xs text-surface-500">{r.bill.invoiceNumber}</span>
+            {" · "}opened {fmtDay(r.bill.opened)} · final date {fmtDay(r.deadline)}
+          </p>
+          <p className="text-xs text-surface-500 mt-0.5">
+            Raised {fmtDateTime(r.createdAt)}
+            {r.decidedBy && ` · ${r.status} by ${titleCase(r.decidedBy.name)} ${fmtDateTime(r.decidedAt)}`}
+            {r.payrollPeriod && ` · payroll ${r.payrollPeriod}`}
+            {r.note && ` · "${r.note}"`}
+          </p>
+        </div>
+        <div className="sm:text-right shrink-0">
+          <p className="text-[11px] uppercase text-surface-500">To recover</p>
+          <p className="text-lg font-bold text-amber-300">{fmt(r.amount)}</p>
+          <p className={`text-xs ${paidSince ? "text-green-400" : "text-surface-500"}`}>
+            {r.owedNow <= 0 ? "Bill since paid" : paidSince ? `${fmt(r.owedNow)} still owed (part paid)` : "still owed in full"}
+          </p>
+        </div>
+      </div>
+
+      {["proposed", "confirmed"].includes(r.status) && !mode && (
+        <div className="flex flex-wrap gap-2">
+          {r.status === "proposed" && (
+            <button
+              onClick={() => decide.mutate({ id: r.id, action: "confirm" })}
+              disabled={busy}
+              className="px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-semibold disabled:opacity-50 flex items-center gap-2"
+            >
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />} Confirm for payroll
+            </button>
+          )}
+          {r.status === "confirmed" && (
+            <button
+              onClick={() => setMode("deducted")}
+              disabled={busy}
+              className="px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-semibold disabled:opacity-50"
+            >
+              Mark as deducted
+            </button>
+          )}
+          <button
+            onClick={() => setMode("cancel")}
+            disabled={busy}
+            className="px-4 py-2 rounded-lg bg-surface-700 hover:bg-surface-600 text-sm font-semibold disabled:opacity-50"
+          >
+            Cancel recovery
+          </button>
+        </div>
+      )}
+
+      {mode === "cancel" && (
+        <div className="space-y-2">
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={500}
+            autoFocus
+            placeholder="Why it won't be recovered, e.g. the customer paid"
+            className="w-full bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm text-white placeholder-surface-500"
+          />
+          <div className="flex gap-2">
+            <button
+              onClick={() => decide.mutate({ id: r.id, action: "cancel", note: note.trim() })}
+              disabled={busy || note.trim().length < 3}
+              className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold disabled:opacity-40"
+            >
+              Cancel recovery
+            </button>
+            <button onClick={() => setMode(null)} className="px-4 py-2 rounded-lg text-sm text-surface-300 hover:bg-surface-700">
+              Back
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mode === "deducted" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-sm text-surface-300">Payroll period</label>
+          <input
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+            maxLength={20}
+            className="w-32 bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm text-white"
+          />
+          <button
+            onClick={() => decide.mutate({ id: r.id, action: "deducted", payrollPeriod: period.trim() })}
+            disabled={busy || !period.trim()}
+            className="px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-semibold disabled:opacity-40"
+          >
+            Save
+          </button>
+          <button onClick={() => setMode(null)} className="px-4 py-2 rounded-lg text-sm text-surface-300 hover:bg-surface-700">
+            Back
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const RecoveriesPanel = () => {
+  const [status, setStatus] = useState("proposed");
+  const { data: rows = [], isLoading, isFetching } = useRecoveries(status);
+  const decide = useDecideRecovery();
+  const total = rows.reduce((t, r) => t + r.amount, 0);
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-surface-400">
+        Bills still owed after their final date. Confirming a recovery takes it out of the waiter&apos;s lapse check (so a
+        restored limit stays restored); deduct it in payroll, then mark it as deducted.
+      </p>
+      <StatusTabs tabs={REC_TABS} value={status} onChange={setStatus} count={status === "proposed" ? rows.length : 0} busy={isFetching} />
+      {rows.length > 0 && <p className="text-sm text-surface-300">Total: <b className="text-amber-300">{fmt(total)}</b></p>}
+      {isLoading ? (
+        <div className="py-16 text-center text-surface-400 text-sm">Loading…</div>
+      ) : rows.length === 0 ? (
+        <div className="py-16 text-center text-surface-500 text-sm">Nothing here.</div>
+      ) : (
+        <div className="grid gap-3 xl:grid-cols-2">
+          {rows.map((r) => (
+            <RecoveryRow key={r.id} r={r} decide={decide} busy={decide.isPending && decide.variables?.id === r.id} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ======================================================
    PAGE
    ====================================================== */
 
 const PAGE_TABS = [
   { key: "collections", label: "Collection plans", icon: CalendarClock },
   { key: "transfers", label: "Bill transfers", icon: ArrowRightLeft },
+  { key: "recoveries", label: "Recoveries", icon: HandCoins },
 ];
 
-/** Approvals (sidebar → Main, Owners only): collection plans and bill transfers. */
+/** Approvals (sidebar → Main, Owners only): collection plans, bill transfers, payroll recoveries. */
 const ApprovalsPage = () => {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -488,7 +655,7 @@ const ApprovalsPage = () => {
           <ClipboardCheck size={22} className="text-primary-400" /> Approvals
         </h1>
       </div>
-      <div className="flex gap-2">
+      <div className="flex gap-2 flex-wrap">
         {PAGE_TABS.map((t) => (
           <button
             key={t.key}
@@ -501,7 +668,9 @@ const ApprovalsPage = () => {
           </button>
         ))}
       </div>
-      {tab === "collections" ? <CollectionsPanel /> : <TransfersPanel />}
+      {tab === "collections" && <CollectionsPanel />}
+      {tab === "transfers" && <TransfersPanel />}
+      {tab === "recoveries" && <RecoveriesPanel />}
     </div>
   );
 };

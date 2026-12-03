@@ -11,6 +11,7 @@ const {
 } = require("./bills.dto");
 const authService = require("../auth/auth.service");
 const ownerMail = require("../../utils/ownerMail");
+const collectionsService = require("../collections/collections.service");
 
 // Lazy load broadcast to ensure socket server is initialized first
 let broadcast;
@@ -36,6 +37,9 @@ exports.createBill = async (payload, context) => {
     // works, because it needs that Owner's PIN or an Owner's approval.
     if (owner.role === "owner") throw new Error("BILL_OWNER_IS_OWNER");
   }
+
+  // Enforce mode: nobody with a revoked credit limit takes on new debt.
+  await collectionsService.assertCanServe([ownerId, context.userId]);
 
   const { data, error } = await repo.createBill({
     customer_name: dto.customer_name,
@@ -445,6 +449,10 @@ exports.addRound = async (billId, payload, context) => {
   if (!dto.items.length) {
     throw new Error("INVALID_ROUND_DATA");
   }
+
+  // Enforce mode: no new rounds on a revoked waiter's table, nor by them.
+  const ownership = await repo.getBillOwnership(billId);
+  await collectionsService.assertCanServe([ownership?.owner_id, context.userId]);
 
   /**
    * 1. Validate stock availability (Inventory module)

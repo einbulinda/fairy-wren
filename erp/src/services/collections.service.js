@@ -20,3 +20,27 @@ export const decideCheckpoint = async ({ id, ...body }) => {
   const { data } = await api.post(`/collections/checkpoints/${id}/decision`, body);
   return data.data;
 };
+
+/** GET /collections/recoveries?status=proposed|confirmed|deducted|cancelled */
+export const fetchRecoveries = async (status = "proposed") => {
+  const { data } = await api.get("/collections/recoveries", { params: { status } });
+  return data.data;
+};
+
+/** GET /collections/recoveries/count → { proposed } */
+export const fetchRecoveriesCount = async () => {
+  const { data } = await api.get("/collections/recoveries/count");
+  return data.data;
+};
+
+/** POST /collections/recoveries/:id/{confirm|deducted|cancel} { note?, payrollPeriod? } */
+export const decideRecovery = async ({ id, action, ...body }) => {
+  const { data } = await api.post(`/collections/recoveries/${id}/${action}`, body);
+  return data.data;
+};
+
+/** POST /collections/users/:id/restore-limit { note, creditLimit? } → { user, uncoveredLapsed } */
+export const restoreCreditLimit = async ({ id, ...body }) => {
+  const { data } = await api.post(`/collections/users/${id}/restore-limit`, body);
+  return data.data;
+};

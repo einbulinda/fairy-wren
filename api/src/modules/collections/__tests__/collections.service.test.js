@@ -39,6 +39,8 @@ beforeEach(() => {
   repo.getCheckpoint.mockImplementation(async () => saved);
   repo.listOwnedOpenBills.mockResolvedValue([bill(B1)]);
   repo.listBusinessDayBills.mockResolvedValue([]);
+  repo.enforceLapses.mockResolvedValue([]);
+  repo.getMode.mockResolvedValue("enforce");
   repo.saveCheckpoint.mockImplementation(async (cp, plans) => {
     saved = { id: "cp1", status: cp.status, has_extension: cp.hasExtension, has_lapsed: cp.hasLapsed, plans: plans.map((p) => ({ ...p, bill_id: p.billId })) };
     return "cp1";
@@ -52,6 +54,8 @@ describe("due state", () => {
     ["due today", { base_due: "2026-12-02" }, "ok", "2026-12-02"],
     ["one day overdue", { base_due: "2026-12-01" }, "overdue", "2026-12-06"],
     ["past its extension", { base_due: "2026-11-20", extended_until: "2026-12-01" }, "lapsed", "2026-12-07"],
+    ["overdue past the extension window, never extended", { base_due: "2026-11-25" }, "lapsed", "2026-12-07"],
+    ["overdue on the last day of the window", { base_due: "2026-11-27" }, "overdue", "2026-12-02"],
   ])("%s", (_, over, state, latest) => {
     const s = billState(bill(B1, over), "2026-12-02", policy);
     expect(s.state).toBe(state);
@@ -192,5 +196,55 @@ describe("Owner decision", () => {
   it("reports when another Owner decided first", async () => {
     repo.decide.mockResolvedValue(null);
     await expect(service.decide(CP, { decision: "approve" }, owner)).rejects.toThrow("COLLECTION_ALREADY_DECIDED");
+  });
+});
+
+describe("lapses (stage 5)", () => {
+  const owner = { userId: "99999999-9999-4999-8999-999999999999", role: "owner", correlationId: "c" };
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  it("applies lapses for the user at the checkpoint and emails the Owners", async () => {
+    repo.enforceLapses.mockResolvedValue([
+      { user_id: ME, user_name: "Amy", revoked_now: true, bills: [{ invoice_number: "FW1", owed: 500, deadline: "2026-12-01" }] },
+    ]);
+    repo.getUser
+      .mockResolvedValueOnce({ id: ME, name: "Amy", role: "waitress", credit_limit: "5000" })
+      .mockResolvedValue({ id: ME, name: "Amy", role: "waitress", credit_limit: "5000", credit_limit_revoked_at: "now" });
+    const s = await service.getStatus(waiter);
+    await flush();
+    expect(repo.enforceLapses).toHaveBeenCalledWith(ME);
+    expect(s).toMatchObject({ state: "revoked", blocking: true });
+    expect(ownerMail.sendToOwners).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.stringContaining("Credit limit revoked: Amy") }));
+  });
+
+  it("does nothing in record mode", async () => {
+    repo.getMode.mockResolvedValue("record");
+    expect(await service.sweepLapses()).toEqual([]);
+    expect(repo.enforceLapses).not.toHaveBeenCalled();
+  });
+
+  it("stops a revoked user from serving, in enforce mode only", async () => {
+    repo.getUser.mockResolvedValue({ id: ME, name: "Amy", role: "waitress", credit_limit_revoked_at: "now" });
+    await expect(service.assertCanServe([ME])).rejects.toThrow("CREDIT_LIMIT_REVOKED");
+    repo.getMode.mockResolvedValue("record");
+    await expect(service.assertCanServe([ME])).resolves.toBeUndefined();
+  });
+
+  it("lets only an Owner restore a limit, with a reason", async () => {
+    repo.restoreLimit.mockResolvedValue({ user: { id: ME, name: "Amy", role: "waitress", credit_limit: "5000" }, uncoveredLapsed: 1 });
+    await expect(service.restoreLimit(ME, { note: "paid" }, waiter)).rejects.toThrow("FORBIDDEN");
+    await expect(service.restoreLimit(ME, {}, owner)).rejects.toThrow("COLLECTION_REASON_REQUIRED");
+    const r = await service.restoreLimit(ME, { note: "Debt agreed through payroll" }, owner);
+    expect(r.uncoveredLapsed).toBe(1);
+  });
+
+  it("moves recoveries along the right steps", async () => {
+    repo.decideRecovery.mockResolvedValue({ id: "r1", status: "confirmed" });
+    await service.decideRecovery("44444444-4444-4444-8444-444444444444", "confirm", {}, owner);
+    expect(repo.decideRecovery).toHaveBeenCalledWith(expect.objectContaining({ from: ["proposed"], to: "confirmed" }));
+    await expect(service.decideRecovery("44444444-4444-4444-8444-444444444444", "cancel", {}, owner)).rejects.toThrow("COLLECTION_REASON_REQUIRED");
+    await expect(service.decideRecovery("44444444-4444-4444-8444-444444444444", "deducted", {}, owner)).rejects.toThrow("RECOVERY_PERIOD_REQUIRED");
+    repo.decideRecovery.mockResolvedValue(null);
+    await expect(service.decideRecovery("44444444-4444-4444-8444-444444444444", "confirm", {}, owner)).rejects.toThrow("RECOVERY_ALREADY_DECIDED");
   });
 });
