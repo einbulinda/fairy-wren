@@ -24,6 +24,7 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { usePendingApprovalCount } from "@/hooks/useCollectionApprovals";
 import fwLogo from "/fairy-logo-only.png";
 import { useState } from "react";
 
@@ -75,7 +76,7 @@ const navSections = [
 ];
 
 
-const NavItem = ({ item, onClose, minimized }) => {
+const NavItem = ({ item, onClose, minimized, badge = 0 }) => {
   if (minimized) {
     return (
       <NavLink
@@ -91,7 +92,10 @@ const NavItem = ({ item, onClose, minimized }) => {
           }`
         }
       >
-        <item.icon size={17} strokeWidth={1.8} />
+        <span className="relative">
+          <item.icon size={17} strokeWidth={1.8} />
+          {badge > 0 && <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-amber-400" />}
+        </span>
       </NavLink>
     );
   }
@@ -110,7 +114,12 @@ const NavItem = ({ item, onClose, minimized }) => {
       }
     >
       <item.icon size={17} strokeWidth={1.8} />
-      <span>{item.label}</span>
+      <span className="flex-1">{item.label}</span>
+      {badge > 0 && (
+        <span className="min-w-5 h-5 px-1.5 rounded-full bg-amber-500 text-[11px] font-bold text-black flex items-center justify-center">
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
     </NavLink>
   );
 };
@@ -119,6 +128,8 @@ const Sidebar = ({ open, onClose, minimized, onToggleMinimized }) => {
   const [collapsed, setCollapsed] = useState({});
   const { user } = useAuth();
   const canSee = (item) => !item.ownerOnly || user?.role === "owner";
+  // Waiting checkpoints + bill transfers, on the Approvals item (Owners)
+  const { data: pendingApprovals = 0 } = usePendingApprovalCount(user?.role === "owner");
 
   const toggleSection = (label) => {
     setCollapsed((prev) => ({ ...prev, [label]: !prev[label] }));
@@ -191,6 +202,7 @@ const Sidebar = ({ open, onClose, minimized, onToggleMinimized }) => {
                       item={item}
                       onClose={onClose}
                       minimized={minimized}
+                      badge={item.to === "/approvals" ? pendingApprovals : 0}
                     />
                   ))}
                 </div>

@@ -180,3 +180,122 @@ exports.autoApprovePending = async (checkpointId) => {
     client.release();
   }
 };
+
+/* ======================================================
+   OWNER APPROVAL (ERP)
+   ====================================================== */
+
+/**
+ * Checkpoints for the Owners: waiting ones, or a decided status, newest
+ * first, with the user, each plan's bill as it stands now, and the user's
+ * record over the last 30 business days.
+ */
+exports.listForApproval = async ({ statuses, limit }) => {
+  const { rows } = await pool.query(
+    `SELECT c.id, c.user_id, c.business_date::text AS business_date, c.status, c.total_outstanding,
+            c.credit_limit, c.over_limit, c.has_extension, c.has_lapsed, c.mode, c.submitted_at,
+            c.decided_at, c.decision_note,
+            json_build_object('id', u.id, 'name', u.name, 'role', u.role,
+                              'credit_limit', u.credit_limit,
+                              'revoked', u.credit_limit_revoked_at IS NOT NULL) AS "user",
+            CASE WHEN d.id IS NULL THEN NULL ELSE json_build_object('id', d.id, 'name', d.name) END AS decided_by,
+            COALESCE((
+              SELECT json_agg(json_build_object(
+                       'id', p.id, 'bill_id', p.bill_id, 'kind', p.kind, 'reason', p.reason,
+                       'promised_date', p.promised_date::text, 'due_date', p.due_date::text,
+                       'outstanding', p.outstanding, 'status', p.status, 'decision_note', p.decision_note,
+                       'invoice_number', b.invoice_number, 'customer_name', b.customer_name,
+                       'bill_status', b.status, 'owed_now', bt.payable_amount,
+                       'opened', business_date(b.created_at)::text)
+                     ORDER BY b.customer_name, b.created_at)
+              FROM collection_plans p
+              JOIN bills b ON b.id = p.bill_id
+              JOIN bill_totals bt ON bt.bill_id = b.id
+              WHERE p.checkpoint_id = c.id), '[]'::json) AS plans,
+            (SELECT json_build_object(
+                      'checkpoints', count(*),
+                      'approved', count(*) FILTER (WHERE h.status IN ('approved', 'auto_approved', 'cleared')),
+                      'rejected', count(*) FILTER (WHERE h.status = 'rejected'),
+                      'over_limit', count(*) FILTER (WHERE h.over_limit),
+                      'extensions', count(*) FILTER (WHERE h.has_extension))
+               FROM collection_checkpoints h
+              WHERE h.user_id = c.user_id AND h.id <> c.id
+                AND h.business_date >= c.business_date - 30) AS history
+     FROM collection_checkpoints c
+     JOIN profiles u ON u.id = c.user_id
+     LEFT JOIN profiles d ON d.id = c.decided_by
+     WHERE c.status = ANY($1)
+     ORDER BY c.submitted_at DESC
+     LIMIT $2`,
+    [statuses, limit],
+  );
+  return rows;
+};
+
+exports.countPending = async () => {
+  const { rows } = await pool.query("SELECT count(*)::int AS n FROM collection_checkpoints WHERE status = 'pending'");
+  return rows[0].n;
+};
+
+/**
+ * An Owner's decision. First decision wins: only a pending checkpoint is
+ * changed. `decisions` maps plan id → 'approved' | 'rejected' for every
+ * pending plan. Approved extensions move the bill's due date (once).
+ * The checkpoint is approved when no plan is rejected, otherwise rejected
+ * (the user then submits again).
+ * @returns {Promise<{status: string, extended: number}|null>} null if no longer pending
+ */
+exports.decide = async ({ checkpointId, ownerId, decisions, note }) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: cps } = await client.query(
+      "SELECT id, status FROM collection_checkpoints WHERE id = $1 FOR UPDATE",
+      [checkpointId],
+    );
+    if (!cps[0] || cps[0].status !== "pending") {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    const { rows: plans } = await client.query(
+      "SELECT id, bill_id, kind, promised_date::text AS promised_date, status FROM collection_plans WHERE checkpoint_id = $1",
+      [checkpointId],
+    );
+
+    let rejected = 0;
+    let extended = 0;
+    for (const p of plans) {
+      if (p.status !== "pending") continue;
+      const decision = decisions[p.id] === "rejected" ? "rejected" : "approved";
+      if (decision === "rejected") rejected += 1;
+      await client.query(
+        `UPDATE collection_plans SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4
+         WHERE id = $1`,
+        [p.id, decision, ownerId, decision === "rejected" ? note : null],
+      );
+      if (decision === "approved" && p.kind === "extension" && p.promised_date) {
+        const { rowCount } = await client.query(
+          `UPDATE bills SET collection_extended_until = $2::date, updated_at = now()
+           WHERE id = $1 AND collection_extended_until IS NULL`,
+          [p.bill_id, p.promised_date],
+        );
+        extended += rowCount;
+      }
+    }
+
+    const status = rejected > 0 ? "rejected" : "approved";
+    await client.query(
+      `UPDATE collection_checkpoints SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4
+       WHERE id = $1`,
+      [checkpointId, status, ownerId, note],
+    );
+    await client.query("COMMIT");
+    return { status, extended, rejected };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+};

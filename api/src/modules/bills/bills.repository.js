@@ -597,3 +597,9 @@ exports.listOwnerTransfers = async ({ status, limit }) => {
   );
   return rows;
 };
+
+/** Names of profiles by id (for notifications). */
+exports.getProfileNames = async (ids) => {
+  const { rows } = await pool.query("SELECT id, name FROM profiles WHERE id = ANY($1::uuid[])", [ids]);
+  return Object.fromEntries(rows.map((r) => [r.id, r.name]));
+};

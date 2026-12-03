@@ -20,6 +20,8 @@
  */
 const repo = require("./collections.repository");
 const auditRepo = require("../audit/audit.repository");
+const ownerMail = require("../../utils/ownerMail");
+const { formatKsh } = require("../../utils/money");
 
 const MODES = ["off", "record", "enforce"];
 const OWED_MIN = 1; // bills owing less than KSh 1 need no plan
@@ -299,6 +301,11 @@ exports.submit = async (body = {}, context) => {
   );
   if (!id) throw fail("COLLECTION_ALREADY_DONE");
 
+  if (cpStatus === "pending") {
+    // Don't make the waiter wait for the mail server.
+    notifyOwnersPending({ userId: context.userId, today, pos, plans }).catch(() => {});
+  }
+
   await auditRepo
     .log({
       entity: "collection_checkpoints",
@@ -322,3 +329,134 @@ exports.submit = async (body = {}, context) => {
 };
 
 exports._internal = { billState, policyOf, inQuietHours, addDays, daysBetween };
+
+/* ======================================================
+   OWNER APPROVAL (ERP → Approvals)
+   ====================================================== */
+
+const isOwnerRole = (context) => context?.role === "owner";
+const APPROVAL_FILTERS = {
+  pending: ["pending"],
+  approved: ["approved"],
+  rejected: ["rejected"],
+  auto: ["auto_approved", "cleared"],
+};
+
+/** Email every Owner that a checkpoint is waiting for them. */
+async function notifyOwnersPending({ userId, today, pos, plans }) {
+  const user = await repo.getUser(userId);
+  const name = user?.name || "A waiter";
+  const ext = plans.filter((p) => p.kind === "extension").length;
+  const lapsed = plans.filter((p) => p.kind === "lapsed").length;
+  const why = [
+    pos.overLimit && `over their limit of ${formatKsh(pos.limit)}`,
+    ext && `${ext} extension request${ext === 1 ? "" : "s"}`,
+    lapsed && `${lapsed} bill${lapsed === 1 ? "" : "s"} past an extension`,
+    pos.revoked && "their credit limit is revoked",
+  ].filter(Boolean);
+
+  await ownerMail.sendToOwners({
+    subject: `Approval needed: ${name}'s collection plan (${formatKsh(pos.outstanding)})`,
+    heading: `${name} needs an Owner's approval`,
+    lines: [
+      `${name} owes ${formatKsh(pos.outstanding)} across ${plans.length} open bill${plans.length === 1 ? "" : "s"} (business day ${today}).`,
+      why.length ? `Why it needs you: ${why.join("; ")}.` : "",
+      "Approve or reject the plan in ERP. Until then their checkpoint is waiting.",
+    ].filter(Boolean),
+    actionUrl: ownerMail.erpUrl("/approvals?tab=collections"),
+    actionLabel: "Review in ERP",
+  });
+}
+
+function approvalDto(c) {
+  const plans = (c.plans || []).map((p) => ({
+    id: p.id,
+    billId: p.bill_id,
+    invoiceNumber: p.invoice_number,
+    customerName: p.customer_name,
+    opened: p.opened,
+    kind: p.kind,
+    reason: p.reason,
+    promisedDate: p.promised_date,
+    dueDate: p.due_date,
+    outstanding: r2(p.outstanding),
+    owedNow: r2(p.owed_now),
+    billStatus: p.bill_status,
+    status: p.status,
+    decisionNote: p.decision_note,
+  }));
+  return {
+    id: c.id,
+    businessDate: c.business_date,
+    status: c.status,
+    submittedAt: c.submitted_at,
+    decidedAt: c.decided_at,
+    decidedBy: c.decided_by,
+    decisionNote: c.decision_note,
+    user: { ...c.user, credit_limit: r2(c.user?.credit_limit) },
+    totalOutstanding: r2(c.total_outstanding),
+    owedNow: r2(plans.reduce((t, p) => t + p.owedNow, 0)),
+    creditLimit: c.credit_limit == null ? null : r2(c.credit_limit),
+    overLimit: c.over_limit,
+    hasExtension: c.has_extension,
+    hasLapsed: c.has_lapsed,
+    plans,
+    history: c.history,
+  };
+}
+
+/** GET /collections/approvals?status=pending|approved|rejected|auto (Owners). */
+exports.listApprovals = async (query = {}, context) => {
+  if (!isOwnerRole(context)) throw fail("FORBIDDEN");
+  const statuses = APPROVAL_FILTERS[query.status || "pending"];
+  if (!statuses) throw fail("COLLECTION_INVALID_FILTER");
+  const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 100));
+  const rows = await repo.listForApproval({ statuses, limit });
+  return rows.map(approvalDto);
+};
+
+/**
+ * POST /collections/checkpoints/:id/decision (Owners)
+ * { decision: "approve" | "reject", note?, plans?: { [planId]: "approve" | "reject" } }
+ * Without per-plan choices, the decision applies to every waiting plan.
+ * Rejecting anything needs a note; the waiter then submits again.
+ */
+exports.decide = async (checkpointId, body = {}, context) => {
+  if (!isOwnerRole(context)) throw fail("FORBIDDEN");
+  if (!UUID_RE.test(checkpointId || "")) throw fail("COLLECTION_CHECKPOINT_NOT_FOUND");
+  if (!["approve", "reject"].includes(body.decision)) throw fail("COLLECTION_INVALID_DECISION");
+
+  const all = body.decision === "approve" ? "approved" : "rejected";
+  const overrides = body.plans && typeof body.plans === "object" ? body.plans : {};
+  const decisions = new Proxy(
+    {},
+    {
+      get: (_, planId) =>
+        overrides[planId] === "reject" ? "rejected" : overrides[planId] === "approve" ? "approved" : all,
+    },
+  );
+  const anyRejected = all === "rejected" || Object.values(overrides).includes("reject");
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) || null : null;
+  if (anyRejected && !note) throw fail("COLLECTION_REASON_REQUIRED", "Say why, so the waiter knows what to change");
+
+  const result = await repo.decide({ checkpointId, ownerId: context.userId, decisions, note });
+  if (!result) throw fail("COLLECTION_ALREADY_DECIDED");
+
+  await auditRepo
+    .log({
+      entity: "collection_checkpoints",
+      entity_id: checkpointId,
+      action: result.status === "approved" ? "COLLECTION_CHECKPOINT_APPROVED" : "COLLECTION_CHECKPOINT_REJECTED",
+      performed_by: context.userId,
+      correlation_id: context.correlationId,
+      metadata: { note, extended: result.extended, rejected_plans: result.rejected },
+    })
+    .catch(() => {});
+
+  return result;
+};
+
+exports.countPending = async (context) => {
+  if (!isOwnerRole(context)) throw fail("FORBIDDEN");
+  return { pending: await repo.countPending() };
+};

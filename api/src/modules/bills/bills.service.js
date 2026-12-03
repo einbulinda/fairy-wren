@@ -10,6 +10,7 @@ const {
   ExchangeItemDTO,
 } = require("./bills.dto");
 const authService = require("../auth/auth.service");
+const ownerMail = require("../../utils/ownerMail");
 
 // Lazy load broadcast to ensure socket server is initialized first
 let broadcast;
@@ -611,6 +612,7 @@ exports.requestOwnerTransfer = async (billId, payload = {}, context) => {
 
   if (!acceptedBy) {
     await repo.touchBill(billId).catch(() => {});
+    notifyOwnersOfTransfer(bill, transfer, note).catch(() => {});
     return { transfer: { ...transfer }, status: "pending" };
   }
 
@@ -689,6 +691,25 @@ exports.listOwnerTransfers = async (query = {}, context) => {
     decidedBy: r.decided_by,
   }));
 };
+
+/** Email the Owners that a transfer waits for approval (or the new owner's PIN). */
+async function notifyOwnersOfTransfer(bill, transfer, note) {
+  const names = await repo.getProfileNames([transfer.from_owner, transfer.to_owner, transfer.requested_by]);
+  const from = names[transfer.from_owner] || "a waiter";
+  const to = names[transfer.to_owner] || "another waiter";
+  await ownerMail.sendToOwners({
+    subject: `Bill transfer waiting: ${bill.invoice_number} from ${from} to ${to}`,
+    heading: "A bill transfer is waiting",
+    lines: [
+      `${names[transfer.requested_by] || "Someone"} asked to move bill ${bill.invoice_number}` +
+        `${bill.customer_name ? ` (${bill.customer_name})` : ""} from ${from} to ${to}.`,
+      note ? `Note: "${note}"` : "",
+      `It becomes final when ${to} accepts it with their PIN on the POS or an Owner approves it.`,
+    ].filter(Boolean),
+    actionUrl: ownerMail.erpUrl("/approvals?tab=transfers"),
+    actionLabel: "Review in ERP",
+  });
+}
 
 /** The PIN must be the new owner's own. Returns their user id. */
 async function verifyNewOwnerPin(pin, toOwner) {

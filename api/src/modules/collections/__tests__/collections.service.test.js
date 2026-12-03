@@ -1,8 +1,10 @@
 jest.mock("../../../config/db", () => ({ query: jest.fn(), connect: jest.fn() }));
 jest.mock("../collections.repository");
 jest.mock("../../audit/audit.repository", () => ({ log: jest.fn().mockResolvedValue(undefined) }));
+jest.mock("../../../utils/ownerMail", () => ({ sendToOwners: jest.fn().mockResolvedValue({ sent: true }), erpUrl: (p) => p }));
 
 const repo = require("../collections.repository");
+const ownerMail = require("../../../utils/ownerMail");
 const service = require("../collections.service");
 const { billState, policyOf } = service._internal;
 
@@ -135,5 +137,60 @@ describe("submit", () => {
   it("can't submit twice once done", async () => {
     saved = { id: "cp1", status: "auto_approved", plans: [] };
     await expect(service.submit({ plans: [plan(B1)] }, waiter)).rejects.toThrow("COLLECTION_ALREADY_DONE");
+  });
+});
+
+describe("Owner emails", () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+  it("emails the Owners when a plan needs them", async () => {
+    repo.getUser.mockResolvedValue({ id: ME, name: "Amy", role: "waitress", credit_limit: "500" });
+    await service.submit({ plans: [{ billId: B1, reason: "Regular, pays Friday", promisedDate: "2026-12-05" }] }, waiter);
+    await flush();
+    expect(ownerMail.sendToOwners).toHaveBeenCalledWith(
+      expect.objectContaining({ subject: expect.stringContaining("Approval needed: Amy") }),
+    );
+  });
+
+  it("stays quiet for an automatic approval", async () => {
+    await service.submit({ plans: [{ billId: B1, reason: "Regular, pays Friday", promisedDate: "2026-12-05" }] }, waiter);
+    await flush();
+    expect(ownerMail.sendToOwners).not.toHaveBeenCalled();
+  });
+});
+
+describe("Owner decision", () => {
+  const owner = { userId: "99999999-9999-4999-8999-999999999999", role: "owner", correlationId: "c" };
+  const CP = "44444444-4444-4444-8444-444444444444";
+  beforeEach(() => repo.decide.mockResolvedValue({ status: "approved", extended: 1, rejected: 0 }));
+
+  it("is for Owners only", async () => {
+    await expect(service.decide(CP, { decision: "approve" }, waiter)).rejects.toThrow("FORBIDDEN");
+    await expect(service.listApprovals({}, waiter)).rejects.toThrow("FORBIDDEN");
+  });
+
+  it("approves every waiting plan", async () => {
+    await service.decide(CP, { decision: "approve" }, owner);
+    const { decisions } = repo.decide.mock.calls[0][0];
+    expect(decisions.anyPlan).toBe("approved");
+  });
+
+  it("can reject single plans, with a reason", async () => {
+    await expect(service.decide(CP, { decision: "approve", plans: { p1: "reject" } }, owner)).rejects.toThrow(
+      "COLLECTION_REASON_REQUIRED",
+    );
+    await service.decide(CP, { decision: "approve", note: "Collect Valle tonight", plans: { p1: "reject" } }, owner);
+    const { decisions, note } = repo.decide.mock.calls[0][0];
+    expect(decisions.p1).toBe("rejected");
+    expect(decisions.p2).toBe("approved");
+    expect(note).toBe("Collect Valle tonight");
+  });
+
+  it("needs a reason to reject everything", async () => {
+    await expect(service.decide(CP, { decision: "reject" }, owner)).rejects.toThrow("COLLECTION_REASON_REQUIRED");
+  });
+
+  it("reports when another Owner decided first", async () => {
+    repo.decide.mockResolvedValue(null);
+    await expect(service.decide(CP, { decision: "approve" }, owner)).rejects.toThrow("COLLECTION_ALREADY_DECIDED");
   });
 });

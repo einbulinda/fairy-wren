@@ -5,6 +5,7 @@ jest.mock("../../inventory/services/inventory.sale.service");
 jest.mock("../../mpesa/mpesa.repository", () => ({ billHasActiveAllocations: jest.fn() }));
 jest.mock("../../auth/auth.service", () => ({ verifyPinForAction: jest.fn() }));
 jest.mock("../../../websocket/socket.server", () => ({ broadcast: jest.fn() }));
+jest.mock("../../../utils/ownerMail", () => ({ sendToOwners: jest.fn().mockResolvedValue({ sent: true }), erpUrl: (p) => p }));
 
 const repo = require("../bills.repository");
 const authService = require("../../auth/auth.service");
@@ -28,6 +29,7 @@ beforeEach(() => {
     id: XFER, bill_id: BILL, from_owner: ME, to_owner: AMY, requested_by: ME, status: "pending",
   });
   repo.touchBill.mockResolvedValue(undefined);
+  repo.getProfileNames.mockResolvedValue({});
   repo.decideOwnerTransfer.mockImplementation(async ({ decision }) => ({ status: decision, owner_id: AMY }));
 });
 
