@@ -36,6 +36,7 @@ const exchangesRoutes = require("../modules/exchanges/exchanges.routes");
 const kcbRoutes = require("../modules/integrations/kcb.routes");
 const kcbStkRoutes = require("../modules/integrations/kcb.stk.routes");
 const mpesaRoutes = require("../modules/mpesa/mpesa.routes");
+const collectionsRoutes = require("../modules/collections/collections.routes");
 const systemLogsRoutes = require("../modules/system-logs/system-logs.routes");
 
 // Public Routes
@@ -75,6 +76,7 @@ router.use("/customers", authMiddleware, customersRoutes);
 router.use("/mail", authMiddleware, mailRoutes);
 router.use("/exchanges", authMiddleware, exchangesRoutes);
 router.use("/mpesa", authMiddleware, mpesaRoutes);
+router.use("/collections", authMiddleware, collectionsRoutes);
 router.use("/system-logs", authMiddleware, systemLogsRoutes);
 
 module.exports = router;

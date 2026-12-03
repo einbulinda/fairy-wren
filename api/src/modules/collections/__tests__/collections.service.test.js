@@ -1,0 +1,139 @@
+jest.mock("../../../config/db", () => ({ query: jest.fn(), connect: jest.fn() }));
+jest.mock("../collections.repository");
+jest.mock("../../audit/audit.repository", () => ({ log: jest.fn().mockResolvedValue(undefined) }));
+
+const repo = require("../collections.repository");
+const service = require("../collections.service");
+const { billState, policyOf } = service._internal;
+
+const ME = "11111111-1111-4111-8111-111111111111";
+const B1 = "22222222-2222-4222-8222-222222222222";
+const B2 = "33333333-3333-4333-8333-333333333333";
+const waiter = { userId: ME, role: "waitress", correlationId: "c" };
+
+const SETTINGS = {
+  collection_checkpoint_mode: "enforce",
+  collection_cutoff_date: "2026-12-01",
+  collection_max_days: "5",
+  collection_extension_max_days: "5",
+  business_day_start: "09:00",
+  business_day_end: "05:00",
+};
+const bill = (id, over = {}) => ({
+  id, invoice_number: "FW" + id.slice(0, 4), customer_name: "Steve", status: "open",
+  created_at: "2026-12-01T20:00:00Z", business_date: "2026-12-01", base_due: "2026-12-06",
+  extended_until: null, total: "1000", amount_paid: "0", pending_amount: "0",
+  balance_due: "1000", payable_amount: "1000", last_prompt: null, last_plan: null, ...over,
+});
+
+let saved;
+beforeEach(() => {
+  jest.clearAllMocks();
+  saved = null;
+  repo.getClock.mockResolvedValue({
+    business_date: "2026-12-02", previous_date: "2026-12-01", now_time: "10:15", settings: SETTINGS,
+  });
+  repo.getUser.mockResolvedValue({ id: ME, name: "Amy", role: "waitress", credit_limit: "5000" });
+  repo.getCheckpoint.mockImplementation(async () => saved);
+  repo.listOwnedOpenBills.mockResolvedValue([bill(B1)]);
+  repo.listBusinessDayBills.mockResolvedValue([]);
+  repo.saveCheckpoint.mockImplementation(async (cp, plans) => {
+    saved = { id: "cp1", status: cp.status, has_extension: cp.hasExtension, has_lapsed: cp.hasLapsed, plans: plans.map((p) => ({ ...p, bill_id: p.billId })) };
+    return "cp1";
+  });
+});
+
+describe("due state", () => {
+  const policy = policyOf(SETTINGS);
+  it.each([
+    ["due in 4 days", { base_due: "2026-12-06" }, "ok", "2026-12-06"],
+    ["due today", { base_due: "2026-12-02" }, "ok", "2026-12-02"],
+    ["one day overdue", { base_due: "2026-12-01" }, "overdue", "2026-12-06"],
+    ["past its extension", { base_due: "2026-11-20", extended_until: "2026-12-01" }, "lapsed", "2026-12-07"],
+  ])("%s", (_, over, state, latest) => {
+    const s = billState(bill(B1, over), "2026-12-02", policy);
+    expect(s.state).toBe(state);
+    expect(s.latestAllowed).toBe(latest);
+  });
+});
+
+describe("getStatus", () => {
+  it("exempts Owners", async () => {
+    repo.getUser.mockResolvedValue({ id: ME, role: "owner", credit_limit: "0" });
+    const s = await service.getStatus(waiter);
+    expect(s).toMatchObject({ state: "exempt", required: false, blocking: false });
+  });
+
+  it("is quiet between 05:00 and 09:00", async () => {
+    repo.getClock.mockResolvedValue({ business_date: "2026-12-01", previous_date: "2026-11-30", now_time: "06:30", settings: SETTINGS });
+    expect((await service.getStatus(waiter)).state).toBe("quiet");
+  });
+
+  it("blocks only in enforce mode", async () => {
+    expect(await service.getStatus(waiter)).toMatchObject({ state: "due", required: true, blocking: true });
+    repo.getClock.mockResolvedValue({ business_date: "2026-12-02", previous_date: "2026-12-01", now_time: "10:15", settings: { ...SETTINGS, collection_checkpoint_mode: "record" } });
+    expect(await service.getStatus(waiter)).toMatchObject({ state: "due", required: true, blocking: false });
+  });
+
+  it("approves a waiting checkpoint once payments bring the user within the limit", async () => {
+    saved = { id: "cp1", status: "pending", has_extension: false, has_lapsed: false, plans: [] };
+    repo.autoApprovePending.mockImplementation(async () => {
+      saved = { ...saved, status: "auto_approved" };
+      return true;
+    });
+    const s = await service.getStatus(waiter); // owes 1000, limit 5000
+    expect(repo.autoApprovePending).toHaveBeenCalledWith("cp1");
+    expect(s.state).toBe("done");
+  });
+});
+
+describe("submit", () => {
+  const plan = (id, over = {}) => ({ billId: id, reason: "Regular, pays Friday", promisedDate: "2026-12-05", ...over });
+
+  it("auto-approves plans within the limit", async () => {
+    const s = await service.submit({ plans: [plan(B1)] }, waiter);
+    expect(repo.saveCheckpoint.mock.calls[0][0]).toMatchObject({ status: "auto_approved", overLimit: false });
+    expect(s.state).toBe("done");
+  });
+
+  it("waits for an Owner over the limit", async () => {
+    repo.getUser.mockResolvedValue({ id: ME, role: "waitress", credit_limit: "500" });
+    const s = await service.submit({ plans: [plan(B1)] }, waiter);
+    expect(repo.saveCheckpoint.mock.calls[0][0]).toMatchObject({ status: "pending", overLimit: true });
+    expect(repo.saveCheckpoint.mock.calls[0][1][0].status).toBe("pending");
+    expect(s.state).toBe("waiting");
+  });
+
+  it("sends an overdue bill as an extension request", async () => {
+    repo.listOwnedOpenBills.mockResolvedValue([bill(B1, { base_due: "2026-12-01" })]);
+    await service.submit({ plans: [plan(B1, { promisedDate: "2026-12-06" })] }, waiter);
+    const [cp, plans] = repo.saveCheckpoint.mock.calls[0];
+    expect(cp).toMatchObject({ status: "pending", hasExtension: true });
+    expect(plans[0]).toMatchObject({ kind: "extension", status: "pending" });
+  });
+
+  it("needs a plan for every bill owed", async () => {
+    repo.listOwnedOpenBills.mockResolvedValue([bill(B1), bill(B2)]);
+    await expect(service.submit({ plans: [plan(B1)] }, waiter)).rejects.toThrow("COLLECTION_PLAN_MISSING");
+  });
+
+  it.each([
+    ["a date after the due date", { promisedDate: "2026-12-07" }, "COLLECTION_DATE_OUT_OF_RANGE"],
+    ["a date in the past", { promisedDate: "2026-12-01" }, "COLLECTION_DATE_OUT_OF_RANGE"],
+    ["no date", { promisedDate: "" }, "COLLECTION_DATE_REQUIRED"],
+    ["no reason", { reason: " " }, "COLLECTION_REASON_REQUIRED"],
+  ])("refuses %s", async (_, over, code) => {
+    await expect(service.submit({ plans: [plan(B1, over)] }, waiter)).rejects.toThrow(code);
+  });
+
+  it("clears the day when nothing is owed", async () => {
+    repo.listOwnedOpenBills.mockResolvedValue([bill(B1, { payable_amount: "0" })]);
+    await service.submit({ plans: [] }, waiter);
+    expect(repo.saveCheckpoint.mock.calls[0][0].status).toBe("cleared");
+  });
+
+  it("can't submit twice once done", async () => {
+    saved = { id: "cp1", status: "auto_approved", plans: [] };
+    await expect(service.submit({ plans: [plan(B1)] }, waiter)).rejects.toThrow("COLLECTION_ALREADY_DONE");
+  });
+});

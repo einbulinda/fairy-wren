@@ -373,6 +373,19 @@ const CollectionPolicySection = ({ form, onChange }) => {
           Management.
         </p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div>
+            <label className={labelCls}>Checkpoint mode</label>
+            <select
+              className={inputCls}
+              value={form.collection_checkpoint_mode ?? "record"}
+              onChange={(e) => onChange("collection_checkpoint_mode", e.target.value)}
+            >
+              <option value="off">Off: no checkpoint</option>
+              <option value="record">Record: staff submit plans, nothing is blocked</option>
+              <option value="enforce">Enforce: POS stays closed until approved</option>
+            </select>
+            <p className="text-xs text-surface-500 mt-1">Start with Record for the first week.</p>
+          </div>
           {field(
             "collection_cutoff_date",
             "Cut-off date",

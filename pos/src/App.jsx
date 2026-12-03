@@ -6,6 +6,7 @@ import { useRealtimeSync } from "./hooks/useRealtimeSync";
 import { useAppStore } from "./store/app.store";
 import LoginScreen from "./pages/LoginScreen";
 import MainLayout from "./components/layout/MainLayout";
+import CollectionGate from "./components/collections/CollectionGate";
 import { Toaster } from "react-hot-toast";
 import ErrorBoundary from "./components/shared/ErrorBoundary";
 import { ThemeProvider } from "./context/ThemeProvider";
@@ -37,7 +38,12 @@ const AuthenticatedContent = () => {
 
   console.log("[App] Real-time sync status:", isConnected ? "connected" : "disconnected");
 
-  return <MainLayout />;
+  // Daily collection checkpoint first (non-Owners, first login of the business day)
+  return (
+    <CollectionGate>
+      <MainLayout />
+    </CollectionGate>
+  );
 };
 
 const AppContent = () => {

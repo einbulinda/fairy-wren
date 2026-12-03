@@ -1,0 +1,324 @@
+/**
+ * Daily collection checkpoint (see migration 20261202_003).
+ *
+ * At their first POS login of a business day (after business_day_start), every
+ * user except Owners reviews the previous night's bills and gives each open
+ * bill they own a plan: a reason and a settlement date, unless they clear it
+ * (M-Pesa prompt or any payment). Plans within the user's credit limit are
+ * approved automatically; over the limit, an extension or a lapsed bill
+ * waits for an Owner (ERP → Approvals, stage 4).
+ *
+ * Bill due date: its business date (or the cut-off date, if later) +
+ * collection_max_days; or the Owner-approved extension date (once per bill,
+ * at most collection_extension_max_days later).
+ *   ok      due today or later      → plan, date between today and due
+ *   overdue past due, not extended  → extension request (Owner)
+ *   lapsed  past an extension       → Owner decides (stage 5 revokes the limit)
+ *
+ * Mode (settings.collection_checkpoint_mode): off | record | enforce.
+ * In "record" the checkpoint is shown and submitted but never blocks.
+ */
+const repo = require("./collections.repository");
+const auditRepo = require("../audit/audit.repository");
+
+const MODES = ["off", "record", "enforce"];
+const OWED_MIN = 1; // bills owing less than KSh 1 need no plan
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+const fail = (code, detail) => {
+  const err = new Error(code);
+  if (detail) err.details = [detail];
+  return err;
+};
+
+/* ── calendar helpers on 'YYYY-MM-DD' strings (no time zones involved) ── */
+const toUTC = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+const addDays = (d, n) => new Date(toUTC(d) + n * 86400000).toISOString().slice(0, 10);
+const daysBetween = (a, b) => Math.round((toUTC(b) - toUTC(a)) / 86400000);
+
+/** Policy from settings, with safe defaults. */
+function policyOf(settings = {}) {
+  const int = (v, d) => (Number.isInteger(Number(v)) ? Number(v) : d);
+  return {
+    mode: MODES.includes(settings.collection_checkpoint_mode) ? settings.collection_checkpoint_mode : "record",
+    cutoffDate: DATE_RE.test(settings.collection_cutoff_date || "") ? settings.collection_cutoff_date : null,
+    maxDays: int(settings.collection_max_days, 5),
+    extensionDays: int(settings.collection_extension_max_days, 5),
+    dayStart: settings.business_day_start || "09:00",
+    dayEnd: settings.business_day_end || "05:00",
+  };
+}
+
+/** 05:00 ≤ now < 09:00 is the tail of last night: no checkpoint yet. */
+const inQuietHours = (nowTime, policy) => nowTime >= policy.dayEnd && nowTime < policy.dayStart;
+
+/** What a bill needs today. */
+function billState(bill, today, policy) {
+  const due = bill.extended_until || bill.base_due;
+  const extended = !!bill.extended_until;
+  const daysLeft = daysBetween(today, due);
+  let state = "ok";
+  if (daysLeft < 0) state = extended || policy.extensionDays <= 0 ? "lapsed" : "overdue";
+  const latestAllowed =
+    state === "ok" ? due : state === "overdue" ? addDays(due, policy.extensionDays) : addDays(today, policy.maxDays);
+  return { due, extended, daysLeft, state, latestAllowed };
+}
+
+function billDto(b, today, policy) {
+  const s = billState(b, today, policy);
+  return {
+    id: b.id,
+    invoiceNumber: b.invoice_number,
+    customerName: b.customer_name,
+    status: b.status,
+    createdAt: b.created_at,
+    businessDate: b.business_date,
+    total: r2(b.total),
+    paid: r2(b.amount_paid),
+    pending: r2(b.pending_amount),
+    balance: r2(b.balance_due),
+    outstanding: r2(b.payable_amount),
+    dueDate: s.due,
+    extended: s.extended,
+    daysLeft: s.daysLeft,
+    dueState: s.state,
+    latestAllowedDate: s.latestAllowed,
+    lastPrompt: b.last_prompt,
+    lastPlan: b.last_plan,
+  };
+}
+
+function checkpointDto(c) {
+  if (!c) return null;
+  return {
+    id: c.id,
+    businessDate: c.business_date,
+    status: c.status,
+    totalOutstanding: r2(c.total_outstanding),
+    creditLimit: c.credit_limit == null ? null : r2(c.credit_limit),
+    overLimit: c.over_limit,
+    hasExtension: c.has_extension,
+    hasLapsed: c.has_lapsed,
+    mode: c.mode,
+    submittedAt: c.submitted_at,
+    decidedAt: c.decided_at,
+    decidedBy: c.decided_by,
+    decisionNote: c.decision_note,
+    plans: (c.plans || []).map((p) => ({
+      id: p.id,
+      billId: p.bill_id,
+      invoiceNumber: p.invoice_number,
+      customerName: p.customer_name,
+      kind: p.kind,
+      reason: p.reason,
+      promisedDate: p.promised_date,
+      dueDate: p.due_date,
+      outstanding: r2(p.outstanding),
+      status: p.status,
+      decisionNote: p.decision_note,
+    })),
+  };
+}
+
+const DONE = ["cleared", "auto_approved", "approved"];
+
+/**
+ * Where the user stands today:
+ *   exempt | off | quiet (05:00–09:00) | due (submit plans) | waiting (Owner)
+ *   | rejected (resubmit) | revoked (limit revoked) | done
+ * `blocking` is true only in enforce mode.
+ */
+exports.getStatus = async (context) => {
+  const [clock, user] = await Promise.all([repo.getClock(), repo.getUser(context.userId)]);
+  if (!user) throw fail("USER_NOT_FOUND");
+  const policy = policyOf(clock.settings || {});
+  const today = clock.business_date;
+  const base = {
+    mode: policy.mode,
+    businessDate: today,
+    previousDate: clock.previous_date,
+    nowTime: clock.now_time,
+    window: { start: policy.dayStart, end: policy.dayEnd },
+    policy: { cutoffDate: policy.cutoffDate, maxDays: policy.maxDays, extensionDays: policy.extensionDays },
+  };
+
+  if (user.role === "owner") return { ...base, state: "exempt", required: false, blocking: false };
+  if (policy.mode === "off") return { ...base, state: "off", required: false, blocking: false };
+
+  const [checkpointRow, ownedRows, previousRows] = await Promise.all([
+    repo.getCheckpoint(user.id, today),
+    repo.listOwnedOpenBills(user.id),
+    repo.listBusinessDayBills(clock.previous_date),
+  ]);
+
+  const myBills = ownedRows.map((b) => billDto(b, today, policy));
+  const owed = myBills.filter((b) => b.outstanding >= OWED_MIN);
+  const outstanding = r2(owed.reduce((s, b) => s + b.outstanding, 0));
+  const limit = r2(user.credit_limit);
+  const revoked = !!user.credit_limit_revoked_at;
+
+  // A checkpoint waiting only because the user was over their limit is
+  // approved as soon as payments bring them back within it.
+  let checkpoint = checkpointRow;
+  if (
+    checkpoint?.status === "pending" &&
+    !checkpoint.has_extension &&
+    !checkpoint.has_lapsed &&
+    !revoked &&
+    outstanding <= limit
+  ) {
+    if (await repo.autoApprovePending(checkpoint.id)) checkpoint = await repo.getCheckpoint(user.id, today);
+  }
+
+  let state;
+  if (revoked) state = "revoked";
+  else if (checkpoint && DONE.includes(checkpoint.status)) state = "done";
+  else if (checkpoint?.status === "pending") state = "waiting";
+  else if (checkpoint?.status === "rejected") state = "rejected";
+  else if (inQuietHours(clock.now_time, policy)) state = "quiet";
+  else state = "due";
+
+  const required = ["due", "rejected", "waiting", "revoked"].includes(state);
+  const blocking = policy.mode === "enforce" && required;
+
+  const previousDay = previousRows.map((b) => ({
+    id: b.id,
+    invoiceNumber: b.invoice_number,
+    customerName: b.customer_name,
+    status: b.status,
+    createdAt: b.created_at,
+    ownerName: b.owner_name,
+    ownerId: b.owner_id,
+    enteredBy: b.entered_by,
+    total: r2(b.total),
+    paid: r2(b.amount_paid),
+    pending: r2(b.pending_amount),
+    outstanding: r2(b.balance_due),
+  }));
+  const sum = (k) => r2(previousDay.reduce((s, b) => s + b[k], 0));
+
+  return {
+    ...base,
+    state,
+    required,
+    blocking,
+    checkpoint: checkpointDto(checkpoint),
+    previousDay: {
+      date: clock.previous_date,
+      bills: previousDay,
+      totals: {
+        count: previousDay.length,
+        paidCount: previousDay.filter((b) => b.outstanding <= 0).length,
+        openCount: previousDay.filter((b) => b.outstanding > 0).length,
+        total: sum("total"),
+        paid: sum("paid"),
+        outstanding: sum("outstanding"),
+      },
+    },
+    myBills,
+    position: {
+      outstanding,
+      limit,
+      overLimit: outstanding > limit,
+      revoked,
+      revokedReason: user.credit_limit_revoked_reason || null,
+      billsOwed: owed.length,
+    },
+  };
+};
+
+/**
+ * Submit today's plans: one per open bill still owed.
+ * @param {{ plans: { billId: string, reason: string, promisedDate?: string }[] }} body
+ */
+exports.submit = async (body = {}, context) => {
+  const status = await exports.getStatus(context);
+  if (status.state === "exempt") throw fail("COLLECTION_NOT_REQUIRED", "Owners are exempt");
+  if (status.state === "off") throw fail("COLLECTION_NOT_REQUIRED", "The checkpoint is switched off");
+  if (status.state === "done") throw fail("COLLECTION_ALREADY_DONE");
+  if (status.state === "quiet") throw fail("COLLECTION_NOT_OPEN", `It opens at ${status.window.start}`);
+
+  const today = status.businessDate;
+  const input = new Map(
+    (Array.isArray(body.plans) ? body.plans : [])
+      .filter((p) => p && UUID_RE.test(p.billId || ""))
+      .map((p) => [p.billId, p]),
+  );
+  const owed = status.myBills.filter((b) => b.outstanding >= OWED_MIN);
+
+  const plans = [];
+  for (const b of owed) {
+    const p = input.get(b.id);
+    const label = `${b.invoiceNumber} (${b.customerName || "no name"})`;
+    if (!p) throw fail("COLLECTION_PLAN_MISSING", `No plan for ${label}`);
+
+    const reason = typeof p.reason === "string" ? p.reason.trim().slice(0, 500) : "";
+    if (reason.length < 3) throw fail("COLLECTION_REASON_REQUIRED", `Give a reason for ${label}`);
+
+    const kind = b.dueState === "ok" ? "plan" : b.dueState === "overdue" ? "extension" : "lapsed";
+    const promisedDate = p.promisedDate || null;
+    if (kind !== "lapsed" || promisedDate) {
+      if (!DATE_RE.test(promisedDate || "")) throw fail("COLLECTION_DATE_REQUIRED", `Choose a settlement date for ${label}`);
+      if (promisedDate < today || promisedDate > b.latestAllowedDate) {
+        throw fail("COLLECTION_DATE_OUT_OF_RANGE", `${label}: between ${today} and ${b.latestAllowedDate}`);
+      }
+    }
+    plans.push({ billId: b.id, kind, reason, promisedDate, dueDate: b.dueDate, outstanding: b.outstanding });
+  }
+
+  const pos = status.position;
+  const hasExtension = plans.some((p) => p.kind === "extension");
+  const hasLapsed = plans.some((p) => p.kind === "lapsed");
+  const needsOwner = pos.overLimit || pos.revoked || hasExtension || hasLapsed;
+
+  let cpStatus;
+  if (plans.length === 0) cpStatus = "cleared";
+  else cpStatus = needsOwner ? "pending" : "auto_approved";
+
+  // Within the limit, ordinary plans stand on their own; over it, an Owner
+  // approves everything. Extensions and lapsed bills always wait.
+  for (const p of plans) {
+    p.status = p.kind === "plan" && !pos.overLimit && !pos.revoked ? "auto_approved" : "pending";
+  }
+
+  const id = await repo.saveCheckpoint(
+    {
+      userId: context.userId,
+      businessDate: today,
+      status: cpStatus,
+      totalOutstanding: pos.outstanding,
+      creditLimit: pos.limit,
+      overLimit: pos.overLimit,
+      hasExtension,
+      hasLapsed,
+      mode: status.mode,
+    },
+    plans,
+  );
+  if (!id) throw fail("COLLECTION_ALREADY_DONE");
+
+  await auditRepo
+    .log({
+      entity: "collection_checkpoints",
+      entity_id: id,
+      action: "COLLECTION_CHECKPOINT_SUBMITTED",
+      performed_by: context.userId,
+      correlation_id: context.correlationId,
+      metadata: {
+        business_date: today,
+        status: cpStatus,
+        bills: plans.length,
+        outstanding: pos.outstanding,
+        limit: pos.limit,
+        extensions: plans.filter((p) => p.kind === "extension").length,
+        lapsed: plans.filter((p) => p.kind === "lapsed").length,
+      },
+    })
+    .catch(() => {});
+
+  return exports.getStatus(context);
+};
+
+exports._internal = { billState, policyOf, inQuietHours, addDays, daysBetween };

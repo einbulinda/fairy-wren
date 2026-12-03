@@ -12,6 +12,7 @@ const POLICY_CHECKS = {
   business_day_start: isTime,
   business_day_end: isTime,
   default_credit_limit: (v) => v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0,
+  collection_checkpoint_mode: (v) => ["off", "record", "enforce"].includes(v),
 };
 const POLICY_HINTS = {
   collection_cutoff_date: "Cut-off date must be a date (YYYY-MM-DD)",
@@ -20,6 +21,7 @@ const POLICY_HINTS = {
   business_day_start: "Business day start must be a time (HH:MM)",
   business_day_end: "Business day end must be a time (HH:MM)",
   default_credit_limit: "Default credit limit must be KSh 0 or more",
+  collection_checkpoint_mode: "Checkpoint mode must be off, record or enforce",
 };
 
 exports.getSettings = async () => {
