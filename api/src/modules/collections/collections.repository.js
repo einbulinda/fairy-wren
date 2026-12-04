@@ -12,8 +12,9 @@ exports.getClock = async () => {
             (business_date(now()) - 1)::text AS previous_date,
             to_char(now() AT TIME ZONE 'Africa/Nairobi', 'HH24:MI') AS now_time,
             (SELECT json_object_agg(key, value) FROM settings
-              WHERE key IN ('collection_checkpoint_mode', 'collection_cutoff_date', 'collection_max_days',
-                            'collection_extension_max_days', 'business_day_start', 'business_day_end')) AS settings`,
+              WHERE key IN ('collection_checkpoint_mode', 'collection_trial_end_date', 'collection_cutoff_date',
+                            'collection_max_days', 'collection_extension_max_days',
+                            'business_day_start', 'business_day_end')) AS settings`,
   );
   return rows[0];
 };
@@ -93,7 +94,15 @@ exports.listOwnedOpenBills = async (userId) => {
             (SELECT json_build_object('kind', p.kind, 'reason', p.reason, 'promised_date', p.promised_date::text,
                                       'status', p.status, 'at', p.created_at)
                FROM collection_plans p WHERE p.bill_id = b.id
-              ORDER BY p.created_at DESC LIMIT 1) AS last_plan
+              ORDER BY p.created_at DESC LIMIT 1) AS last_plan,
+            (SELECT json_build_object('id', t.id, 'to_user', json_build_object('id', tu.id, 'name', tu.name),
+                                      'requested_by', json_build_object('id', rq.id, 'name', rq.name),
+                                      'note', t.note, 'created_at', t.created_at)
+               FROM bill_owner_transfers t
+               JOIN profiles tu ON tu.id = t.to_owner
+               JOIN profiles rq ON rq.id = t.requested_by
+              WHERE t.bill_id = b.id AND t.status = 'pending'
+              LIMIT 1) AS pending_transfer
      FROM bills b
      JOIN bill_totals bt ON bt.bill_id = b.id
      WHERE b.owner_id = $1
@@ -106,7 +115,7 @@ exports.listOwnedOpenBills = async (userId) => {
 
 /**
  * Save a user's checkpoint for the day with its plans, replacing an earlier
- * pending or rejected submission. Returns the checkpoint id.
+ * pending, rejected or partial (trial) submission. Returns the checkpoint id.
  */
 exports.saveCheckpoint = async (cp, plans) => {
   const client = await pool.connect();
@@ -123,7 +132,7 @@ exports.saveCheckpoint = async (cp, plans) => {
          has_extension = EXCLUDED.has_extension, has_lapsed = EXCLUDED.has_lapsed,
          mode = EXCLUDED.mode, submitted_at = now(),
          decided_by = NULL, decided_at = NULL, decision_note = NULL
-       WHERE collection_checkpoints.status IN ('pending', 'rejected')
+       WHERE collection_checkpoints.status IN ('pending', 'rejected', 'partial')
        RETURNING id`,
       [cp.userId, cp.businessDate, cp.status, cp.totalOutstanding, cp.creditLimit, cp.overLimit,
         cp.hasExtension, cp.hasLapsed, cp.mode],
@@ -310,9 +319,20 @@ exports.enforceLapses = async (userId = null) => {
   return rows[0].result || [];
 };
 
+/**
+ * The checkpoint mode in force today: 'record' becomes 'enforce' once the
+ * trial end date (collection_trial_end_date) has passed.
+ */
 exports.getMode = async () => {
-  const { rows } = await pool.query("SELECT value FROM settings WHERE key = 'collection_checkpoint_mode'");
-  return rows[0]?.value || "record";
+  const { rows } = await pool.query(
+    `SELECT COALESCE(m.value, 'record') AS mode, t.value AS trial_end, business_date(now())::text AS today
+     FROM (SELECT 1) one
+     LEFT JOIN settings m ON m.key = 'collection_checkpoint_mode'
+     LEFT JOIN settings t ON t.key = 'collection_trial_end_date'`,
+  );
+  const { mode, trial_end: trialEnd, today } = rows[0] || {};
+  if (mode === "record" && /^\d{4}-\d{2}-\d{2}$/.test(trialEnd || "") && today > trialEnd) return "enforce";
+  return mode || "record";
 };
 
 /**

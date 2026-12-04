@@ -386,6 +386,32 @@ const CollectionPolicySection = ({ form, onChange }) => {
             </select>
             <p className="text-xs text-surface-500 mt-1">Start with Record for the first week.</p>
           </div>
+          <div>
+            <label className={labelCls}>Trial ends (last day)</label>
+            <div className="flex gap-2">
+              <input
+                type="date"
+                className={inputCls}
+                value={form.collection_trial_end_date ?? ""}
+                onChange={(e) => onChange("collection_trial_end_date", e.target.value)}
+                disabled={(form.collection_checkpoint_mode ?? "record") !== "record"}
+              />
+              {form.collection_trial_end_date && (
+                <button
+                  type="button"
+                  onClick={() => onChange("collection_trial_end_date", "")}
+                  className="px-3 rounded-lg text-xs text-surface-400 hover:text-white bg-surface-800 border border-surface-700"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-surface-500 mt-1">
+              {(form.collection_checkpoint_mode ?? "record") !== "record"
+                ? "Applies in Record mode only."
+                : "Until this day staff may save some bills and continue. From the next day Record works like Enforce: no partial saves, POS closed until every bill is accounted for. Empty: no end date."}
+            </p>
+          </div>
           {field(
             "collection_cutoff_date",
             "Cut-off date",

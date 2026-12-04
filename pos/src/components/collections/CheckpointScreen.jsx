@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRightLeft,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -9,6 +10,7 @@ import {
   LogOut,
   Moon,
   Repeat,
+  Save,
   ShieldAlert,
   Smartphone,
   Sun,
@@ -21,6 +23,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { CollectionsService } from "@/services/collections.service";
 import { MpesaService } from "@/services/mpesa.service";
 import StkPromptModal from "@/components/mpesa/StkPromptModal";
+import TransferBillModal from "@/components/bills/TransferBillModal";
 import SwitchUserModal from "@/components/layout/SwitchUserModal";
 import { canSendStk } from "@/utils/mpesa";
 import { formatCurrency, titleCase } from "@/utils/common";
@@ -141,10 +144,30 @@ const PreviousNight = ({ day }) => {
   );
 };
 
-/** One of my open bills: prompt, or reason + date. */
-const BillPlan = ({ bill, value, onChange, today, canPrompt, onPrompt, readOnlyPlan }) => {
+/** A waiting ownership transfer: the bill needs no plan until it is decided. */
+const TransferPending = ({ bill, onTransfer }) => (
+  <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-purple-500/30 bg-purple-500/10 px-3 py-2">
+    <p className="flex-1 text-xs text-purple-200">
+      <ArrowRightLeft size={13} className="inline mr-1 -mt-0.5" />
+      Moving to <span className="font-semibold">{titleCase(bill.pendingTransfer.toUser?.name)}</span>: waiting for their
+      PIN or an Owner&apos;s approval. No plan needed for this bill.
+    </p>
+    {onTransfer && (
+      <button
+        onClick={() => onTransfer(bill, "pending")}
+        className="px-2.5 py-1.5 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-xs font-semibold text-purple-100 whitespace-nowrap"
+      >
+        Accept with PIN / cancel
+      </button>
+    )}
+  </div>
+);
+
+/** One of my open bills: prompt, transfer, or reason + date. */
+const BillPlan = ({ bill, value, onChange, today, canPrompt, onPrompt, onTransfer, readOnlyPlan, editing = true }) => {
   const [label, tone] = DUE_BADGE[bill.dueState](bill);
   const owed = bill.outstanding >= 1;
+  const canTransfer = editing && onTransfer && owed && !bill.pendingTransfer;
   return (
     <div
       className={`rounded-xl border p-3 space-y-2.5 ${
@@ -165,18 +188,31 @@ const BillPlan = ({ bill, value, onChange, today, canPrompt, onPrompt, readOnlyP
         <div className="text-right shrink-0">
           <p className="text-[11px] uppercase text-gray-500">Owed</p>
           <p className="text-lg font-bold text-yellow-400">{formatCurrency(bill.outstanding)}</p>
-          {canPrompt && owed && (
-            <button
-              onClick={() => onPrompt(bill)}
-              className="mt-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-semibold text-white"
-            >
-              <Smartphone size={14} /> M-Pesa prompt
-            </button>
-          )}
+          <div className="mt-1 flex flex-wrap justify-end gap-1.5">
+            {canPrompt && owed && (
+              <button
+                onClick={() => onPrompt(bill)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-semibold text-white"
+              >
+                <Smartphone size={14} /> M-Pesa prompt
+              </button>
+            )}
+            {canTransfer && (
+              <button
+                onClick={() => onTransfer(bill, "request")}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-600/80 hover:bg-purple-600 text-xs font-semibold text-white"
+                title="Move this bill and its debt to another waiter"
+              >
+                <ArrowRightLeft size={14} /> Transfer
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {readOnlyPlan ? (
+      {bill.pendingTransfer ? (
+        <TransferPending bill={bill} onTransfer={onTransfer} />
+      ) : readOnlyPlan ? (
         <p className="text-xs text-gray-400">
           {readOnlyPlan.reason}
           {readOnlyPlan.promisedDate && ` · by ${fmtDay(readOnlyPlan.promisedDate)}`}
@@ -256,24 +292,28 @@ function groupByCustomer(bills) {
     .sort((a, b) => b.outstanding - a.outstanding);
 }
 
-const planMissing = (b, p) => p.reason.trim().length < 3 || (b.dueState !== "lapsed" && !p.promisedDate);
+const planMissing = (b, p) =>
+  !b.pendingTransfer && (p.reason.trim().length < 3 || (b.dueState !== "lapsed" && !p.promisedDate));
 
 /**
  * One customer's bills as a single expandable row: total owed, the most
  * urgent due date, and one reason + date applied to all of them. Expanded,
  * each bill can be prompted or given its own plan.
  */
-const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, readOnlyPlans, editing }) => {
+const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, onTransfer, readOnlyPlans, editing }) => {
   const [open, setOpen] = useState(false);
   const [label, tone] = DUE_BADGE[group.worst.dueState](group.worst);
-  const values = group.bills.map(planFor);
+  // Bills being transferred need no plan: the group's reason and date skip them.
+  const toPlan = group.bills.filter((b) => !b.pendingTransfer);
+  const transferring = group.bills.length - toPlan.length;
+  const values = (toPlan.length ? toPlan : group.bills).map(planFor);
   const same = (k) => values.every((v) => v[k] === values[0][k]);
   const groupReason = same("reason") ? values[0].reason : "";
   const groupDate = same("promisedDate") ? values[0].promisedDate : "";
   const missing = editing ? group.bills.filter((b) => planMissing(b, planFor(b))).length : 0;
   const decided = readOnlyPlans ? group.bills.map((b) => readOnlyPlans.get(b.id)).filter(Boolean) : [];
 
-  const applyAll = (patch) => group.bills.forEach((b) => setPlan(b.id, { ...planFor(b), ...patch }));
+  const applyAll = (patch) => toPlan.forEach((b) => setPlan(b.id, { ...planFor(b), ...patch }));
 
   return (
     <div
@@ -304,6 +344,11 @@ const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, re
                 {missing} need a plan
               </span>
             )}
+            {transferring > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-[11px] bg-purple-500/15 text-purple-300">
+                {transferring} being transferred
+              </span>
+            )}
             {decided.length > 0 && (
               <span className="text-[11px] text-gray-400">
                 {decided.filter((d) => d.status === "pending").length
@@ -322,13 +367,13 @@ const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, re
         </div>
       </button>
 
-      {editing && (
+      {editing && toPlan.length > 0 && (
         <div className="px-3 pb-3 grid gap-2 sm:grid-cols-[1fr_auto]">
           <input
             value={groupReason}
             onChange={(e) => applyAll({ reason: e.target.value })}
             maxLength={500}
-            placeholder={same("reason") ? `Reason for all ${group.bills.length} bills` : "Different reasons per bill (open to see)"}
+            placeholder={same("reason") ? `Reason for all ${toPlan.length} bills` : "Different reasons per bill (open to see)"}
             className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-yellow-400/50"
             aria-label={`Reason for all bills of ${group.name}`}
           />
@@ -358,7 +403,9 @@ const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, re
               onChange={(v) => setPlan(b.id, v)}
               canPrompt={canPrompt}
               onPrompt={onPrompt}
+              onTransfer={onTransfer}
               readOnlyPlan={readOnlyPlans ? readOnlyPlans.get(b.id) : null}
+              editing={editing}
             />
           ))}
         </div>
@@ -366,6 +413,54 @@ const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, re
     </div>
   );
 };
+
+/* ── trial ───────────────────────────────────────────────────────────── */
+
+/** Trial period: its last day and what changes after it. */
+const TrialBanner = ({ trial }) => {
+  if (!trial) return null;
+  if (!trial.active) {
+    return (
+      <div className="rounded-xl border border-gray-700 bg-gray-800/60 px-4 py-3 text-sm text-gray-300 flex gap-2">
+        <ShieldAlert size={18} className="text-yellow-400 shrink-0 mt-0.5" />
+        <p>
+          The trial ended on {fmtDay(trial.endDate)}. Every open bill must be paid, planned or transferred before the
+          POS opens.
+        </p>
+      </div>
+    );
+  }
+  const left =
+    trial.daysLeft == null
+      ? null
+      : trial.daysLeft === 0
+        ? "today is the last day"
+        : `${trial.daysLeft} day${trial.daysLeft === 1 ? "" : "s"} left`;
+  return (
+    <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 flex gap-3">
+      <AlertTriangle className="text-sky-300 shrink-0" />
+      <div className="text-sm">
+        <p className="font-semibold text-sky-200">
+          {trial.endDate ? `Trial period until ${fmtDay(trial.endDate)}` : "Trial period"}
+          {left && <span className="font-normal text-sky-300/80"> · {left}</span>}
+        </p>
+        <p className="text-sky-100/80 mt-0.5">
+          For now you can save the bills you have planned and finish the rest later; the POS stays open.
+        </p>
+        <p className="text-sky-100/80 mt-2 font-medium">
+          {trial.endDate ? `From ${fmtDay(addDay(trial.endDate))}:` : "Once the trial ends:"}
+        </p>
+        <ul className="list-disc pl-5 text-sky-100/80 space-y-0.5">
+          <li>The POS stays closed until every open bill is paid, planned or transferred. No partial saves.</li>
+          <li>If you owe more than your limit, or ask for an extension, the POS opens only once an Owner approves.</li>
+          <li>A bill still unpaid after its final date revokes your credit limit and goes to payroll recovery.</li>
+        </ul>
+      </div>
+    </div>
+  );
+};
+
+const addDay = (d) => new Date(Date.parse(`${d}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
 
 /* ── screen ──────────────────────────────────────────────────────────── */
 
@@ -377,10 +472,18 @@ const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, re
 const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [plans, setPlans] = useState({});
+  // A partial save (trial) comes back pre-filled, to be finished.
+  const [plans, setPlans] = useState(() =>
+    status.state === "partial"
+      ? Object.fromEntries(
+          (status.checkpoint?.plans || []).map((p) => [p.billId, { reason: p.reason || "", promisedDate: p.promisedDate || "" }]),
+        )
+      : {},
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [promptBill, setPromptBill] = useState(null);
+  const [transfer, setTransfer] = useState(null); // { bill, mode: "request" | "pending" }
   const [switching, setSwitching] = useState(false);
   const [stkEnabled, setStkEnabled] = useState(false);
 
@@ -405,11 +508,35 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
 
   // Waiting / done: show what was submitted, read-only.
   const submittedPlans = useMemo(() => new Map((cp?.plans || []).map((p) => [p.billId, p])), [cp]);
-  const editing = ["due", "rejected"].includes(status.state);
+  const editing = ["due", "partial", "rejected"].includes(status.state);
+  const trialActive = status.mode === "record" && !!status.trial?.active;
 
-  const needsOwner = pos.overLimit || pos.revoked || owed.some((b) => b.dueState !== "ok");
-  const missing = owed.filter((b) => planMissing(b, planFor(b)));
+  // Bills being transferred need no plan.
+  const toPlan = owed.filter((b) => !b.pendingTransfer);
+  const needsOwner = pos.overLimit || pos.revoked || toPlan.some((b) => b.dueState !== "ok");
+  const missing = toPlan.filter((b) => planMissing(b, planFor(b)));
   const setPlan = (billId, v) => setPlans((p) => ({ ...p, [billId]: v }));
+
+  // TransferBillModal works on POS bills (snake_case); the bill is mine.
+  const openTransfer = (b, mode) =>
+    setTransfer({
+      mode,
+      bill: {
+        id: b.id,
+        invoice_number: b.invoiceNumber,
+        customer_name: b.customerName,
+        owner_id: user?.id,
+        owner_user: { id: user?.id, name: user?.name },
+        pending_transfer: b.pendingTransfer
+          ? {
+              id: b.pendingTransfer.id,
+              to_user: b.pendingTransfer.toUser,
+              requested_by: b.pendingTransfer.requestedBy,
+              note: b.pendingTransfer.note,
+            }
+          : null,
+      },
+    });
 
   // While waiting, refresh: payments may bring me back within my limit.
   useEffect(() => {
@@ -418,17 +545,38 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
     return () => clearInterval(id);
   }, [status.state, onRefresh]);
 
+  const planList = () =>
+    toPlan.map((b) => ({ billId: b.id, reason: planFor(b).reason.trim(), promisedDate: planFor(b).promisedDate || undefined }));
+
   const submit = async () => {
     if (busy || missing.length) return;
     setBusy(true);
     setError("");
     try {
-      const next = await CollectionsService.submit(
-        owed.map((b) => ({ billId: b.id, reason: planFor(b).reason.trim(), promisedDate: planFor(b).promisedDate || undefined })),
-      );
+      const next = await CollectionsService.submit(planList());
       if (next.state === "done") toast.success("Collection plan approved");
       else if (next.state === "waiting") toast("Sent to the Owners for approval", { icon: "⏳" });
       onRefresh(next);
+    } catch (err) {
+      const e = err?.error;
+      setError(e?.details?.[0] || e?.message || err?.message || "Could not submit");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Trial only: save the bills planned so far, then open the POS.
+  const savePartial = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await CollectionsService.submit(planList(), { partial: true });
+      if (next.state === "partial") toast.success("Saved. Finish the remaining bills before the trial ends");
+      else if (next.state === "done") toast.success("Collection plan approved");
+      else if (next.state === "waiting") toast("Sent to the Owners for approval", { icon: "⏳" });
+      onRefresh(next);
+      if (onContinue) onContinue();
     } catch (err) {
       const e = err?.error;
       setError(e?.details?.[0] || e?.message || err?.message || "Could not submit");
@@ -493,6 +641,9 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
               <div className="flex-1">
                 <p className="font-semibold">
                   You owe {formatCurrency(pos.outstanding)} on {pos.billsOwed} bill{pos.billsOwed === 1 ? "" : "s"}
+                  {pos.billsTransferring > 0 && (
+                    <span className="font-normal text-purple-300"> · {pos.billsTransferring} being transferred</span>
+                  )}
                 </p>
                 <p className="text-sm text-gray-400">
                   Your limit is {formatCurrency(pos.limit)}.{" "}
@@ -529,11 +680,20 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
             </div>
           )}
 
+          {status.state === "partial" && (
+            <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm text-sky-100">
+              You saved part of today&apos;s plan. {missing.length} bill{missing.length === 1 ? "" : "s"} still need
+              {missing.length === 1 ? "s" : ""} a reason and date, a transfer or an M-Pesa prompt.
+            </div>
+          )}
+
+          <TrialBanner trial={status.trial} />
+
           <PreviousNight day={status.previousDay} />
 
           <Section
             title="My open bills"
-            subtitle="Grouped by customer. Clear bills by M-Pesa prompt, or say why they're open and when they'll be settled"
+            subtitle="Grouped by customer. Clear bills by M-Pesa prompt, transfer them to the waiter now holding the table, or say why they're open and when they'll be settled"
             right={<span className="text-xs text-yellow-400 font-semibold">{formatCurrency(pos.outstanding)}</span>}
           >
             {owed.length === 0 ? (
@@ -552,7 +712,9 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
                       onChange={(v) => setPlan(g.bills[0].id, v)}
                       canPrompt={allowPrompt && stkEnabled}
                       onPrompt={setPromptBill}
+                      onTransfer={openTransfer}
                       readOnlyPlan={editing ? null : submittedPlans.get(g.bills[0].id)}
+                      editing={editing}
                     />
                   ) : (
                     <CustomerGroup
@@ -563,6 +725,7 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
                       today={today}
                       canPrompt={allowPrompt && stkEnabled}
                       onPrompt={setPromptBill}
+                      onTransfer={openTransfer}
                       readOnlyPlans={editing ? null : submittedPlans}
                       editing={editing}
                     />
@@ -583,10 +746,10 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
                 className="flex-1 h-12 rounded-xl bg-yellow-500 hover:bg-yellow-400 text-gray-900 font-bold disabled:opacity-40 flex items-center justify-center gap-2"
               >
                 {busy ? <Loader2 size={18} className="animate-spin" /> : <CalendarClock size={18} />}
-                {owed.length === 0
+                {toPlan.length === 0
                   ? "Submit and continue"
                   : missing.length
-                    ? `${missing.length} bill${missing.length === 1 ? "" : "s"} still need a reason and date`
+                    ? `${missing.length} bill${missing.length === 1 ? "" : "s"} still need a reason and date, a transfer or a payment`
                     : needsOwner
                       ? "Submit for Owner approval"
                       : "Submit (approved automatically)"}
@@ -597,20 +760,34 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
                 Check again
               </button>
             )}
-            {!status.blocking && onContinue && (
+            {editing && trialActive && missing.length > 0 && onContinue && (
+              <button
+                onClick={savePartial}
+                disabled={busy}
+                className="h-12 px-5 rounded-xl bg-sky-600/80 hover:bg-sky-600 text-sm font-semibold text-white disabled:opacity-40 flex items-center justify-center gap-2"
+                title="Trial only: saves the bills that have a reason and date; the rest stay to do"
+              >
+                <Save size={16} /> Save what I have and continue
+              </button>
+            )}
+            {!status.blocking && onContinue && !(editing && trialActive && missing.length > 0) && (
               <button onClick={onContinue} className="h-12 px-5 rounded-xl bg-gray-800 hover:bg-gray-700 text-sm text-gray-300">
                 {status.state === "waiting" ? "Continue to the POS" : "Later: continue to the POS"}
               </button>
             )}
           </div>
-          {!status.blocking && (
-            <p className="text-xs text-gray-500 -mt-4 pb-6 flex items-center gap-1.5">
-              <AlertTriangle size={12} /> Trial period: the checkpoint is being recorded and does not block the POS yet.
-            </p>
-          )}
         </div>
       </main>
 
+      {transfer && (
+        <TransferBillModal
+          key={`${transfer.bill.id}-${transfer.mode}`}
+          bill={transfer.bill}
+          mode={transfer.mode}
+          onClose={() => setTransfer(null)}
+          onDone={() => onRefresh()}
+        />
+      )}
       {promptBill && (
         <StkPromptModal
           bill={{ ...promptBill, payable: promptBill.outstanding }}

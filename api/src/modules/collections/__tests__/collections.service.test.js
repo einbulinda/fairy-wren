@@ -248,3 +248,84 @@ describe("lapses (stage 5)", () => {
     await expect(service.decideRecovery("44444444-4444-4444-8444-444444444444", "confirm", {}, owner)).rejects.toThrow("RECOVERY_ALREADY_DECIDED");
   });
 });
+
+describe("trial period, partial saves and transfers", () => {
+  const plan = (id, over = {}) => ({ billId: id, reason: "Regular, pays Friday", promisedDate: "2026-12-05", ...over });
+  const clockWith = (settings, today = "2026-12-02") =>
+    repo.getClock.mockResolvedValue({ business_date: today, previous_date: "2026-12-01", now_time: "10:15", settings: { ...SETTINGS, ...settings } });
+  const TRIAL = { collection_checkpoint_mode: "record", collection_trial_end_date: "2026-12-10" };
+
+  it("is a non-blocking trial up to and including its last day", async () => {
+    clockWith(TRIAL, "2026-12-10");
+    expect(await service.getStatus(waiter)).toMatchObject({
+      mode: "record",
+      blocking: false,
+      trial: { active: true, endDate: "2026-12-10", daysLeft: 0 },
+    });
+  });
+
+  it("enforces record mode once the trial end date has passed", async () => {
+    clockWith(TRIAL, "2026-12-11");
+    expect(await service.getStatus(waiter)).toMatchObject({
+      mode: "enforce",
+      blocking: true,
+      trial: { active: false, endDate: "2026-12-10" },
+    });
+    expect(repo.enforceLapses).toHaveBeenCalled();
+  });
+
+  it("has no trial when enforce is set by hand", async () => {
+    expect((await service.getStatus(waiter)).trial).toBeNull();
+  });
+
+  it("saves some plans during the trial and leaves the rest for later", async () => {
+    clockWith(TRIAL);
+    repo.listOwnedOpenBills.mockResolvedValue([bill(B1), bill(B2)]);
+    const s = await service.submit({ plans: [plan(B1), plan(B2, { reason: "", promisedDate: "" })], partial: true }, waiter);
+    const [cp, plans] = repo.saveCheckpoint.mock.calls[0];
+    expect(cp.status).toBe("partial");
+    expect(plans.map((p) => p.billId)).toEqual([B1]);
+    expect(ownerMail.sendToOwners).not.toHaveBeenCalled();
+    expect(s).toMatchObject({ state: "partial", required: true, blocking: false });
+  });
+
+  it("still checks what was typed in a partial save", async () => {
+    clockWith(TRIAL);
+    repo.listOwnedOpenBills.mockResolvedValue([bill(B1), bill(B2)]);
+    await expect(
+      service.submit({ plans: [plan(B1, { promisedDate: "" })], partial: true }, waiter),
+    ).rejects.toThrow("COLLECTION_DATE_REQUIRED");
+  });
+
+  it("treats a complete partial save as a normal submission", async () => {
+    clockWith(TRIAL);
+    await service.submit({ plans: [plan(B1)], partial: true }, waiter);
+    expect(repo.saveCheckpoint.mock.calls[0][0].status).toBe("auto_approved");
+  });
+
+  it("refuses a partial save after the trial", async () => {
+    clockWith(TRIAL, "2026-12-11");
+    repo.listOwnedOpenBills.mockResolvedValue([bill(B1), bill(B2)]);
+    await expect(service.submit({ plans: [plan(B1)], partial: true }, waiter)).rejects.toThrow(
+      "COLLECTION_PARTIAL_NOT_ALLOWED",
+    );
+  });
+
+  it("needs no plan for a bill whose transfer is waiting", async () => {
+    const transfer = { id: "t1", to_user: { id: "u2", name: "Bob" }, requested_by: { id: ME, name: "Amy" }, note: null, created_at: "x" };
+    repo.listOwnedOpenBills.mockResolvedValue([bill(B1), bill(B2, { pending_transfer: transfer })]);
+    const status = await service.getStatus(waiter);
+    expect(status.position).toMatchObject({ billsOwed: 2, billsTransferring: 1 });
+    expect(status.myBills[1].pendingTransfer).toMatchObject({ id: "t1", toUser: { name: "Bob" } });
+
+    await service.submit({ plans: [plan(B1)] }, waiter);
+    expect(repo.saveCheckpoint.mock.calls[0][1].map((p) => p.billId)).toEqual([B1]);
+  });
+
+  it("clears the day when every owed bill is being transferred", async () => {
+    const transfer = { id: "t1", to_user: { id: "u2", name: "Bob" }, requested_by: { id: ME, name: "Amy" } };
+    repo.listOwnedOpenBills.mockResolvedValue([bill(B1, { pending_transfer: transfer })]);
+    await service.submit({ plans: [] }, waiter);
+    expect(repo.saveCheckpoint.mock.calls[0][0].status).toBe("cleared");
+  });
+});

@@ -13,10 +13,11 @@ export const CollectionsService = {
     }
   },
 
-  // POST { plans: [{ billId, reason, promisedDate }] } → the new status
-  async submit(plans) {
+  // POST { plans: [{ billId, reason, promisedDate }], partial? } → the new status.
+  // partial (trial only): bills with nothing typed are left for later.
+  async submit(plans, { partial = false } = {}) {
     try {
-      const { data } = await api.post("/collections/checkpoint", { plans });
+      const { data } = await api.post("/collections/checkpoint", { plans, partial });
       return data.data;
     } catch (error) {
       throw normalizeError(error, "Error submitting the collection plan.");

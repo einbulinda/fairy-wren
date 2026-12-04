@@ -16,7 +16,13 @@
  *   lapsed  past an extension       → Owner decides (stage 5 revokes the limit)
  *
  * Mode (settings.collection_checkpoint_mode): off | record | enforce.
- * In "record" the checkpoint is shown and submitted but never blocks.
+ * In "record" the checkpoint is a trial: shown and submitted but never
+ * blocking, and plans may be saved for some bills only ("partial"). With
+ * settings.collection_trial_end_date set, "record" acts as "enforce" from the
+ * day after that date.
+ *
+ * A bill with an ownership transfer waiting (bill_owner_transfers) is
+ * accounted for: it needs no plan while the new owner or an Owner decides.
  */
 const repo = require("./collections.repository");
 const auditRepo = require("../audit/audit.repository");
@@ -40,11 +46,19 @@ const toUTC = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10
 const addDays = (d, n) => new Date(toUTC(d) + n * 86400000).toISOString().slice(0, 10);
 const daysBetween = (a, b) => Math.round((toUTC(b) - toUTC(a)) / 86400000);
 
-/** Policy from settings, with safe defaults. */
-function policyOf(settings = {}) {
+/**
+ * Policy from settings, with safe defaults. `today` (business date) decides
+ * whether the trial is over: then "record" is enforced.
+ */
+function policyOf(settings = {}, today = null) {
   const int = (v, d) => (Number.isInteger(Number(v)) ? Number(v) : d);
+  const configured = MODES.includes(settings.collection_checkpoint_mode) ? settings.collection_checkpoint_mode : "record";
+  const trialEnd = DATE_RE.test(settings.collection_trial_end_date || "") ? settings.collection_trial_end_date : null;
+  const trialOver = configured === "record" && !!trialEnd && !!today && today > trialEnd;
   return {
-    mode: MODES.includes(settings.collection_checkpoint_mode) ? settings.collection_checkpoint_mode : "record",
+    mode: trialOver ? "enforce" : configured,
+    configuredMode: configured,
+    trialEnd,
     cutoffDate: DATE_RE.test(settings.collection_cutoff_date || "") ? settings.collection_cutoff_date : null,
     maxDays: int(settings.collection_max_days, 5),
     extensionDays: int(settings.collection_extension_max_days, 5),
@@ -95,6 +109,28 @@ function billDto(b, today, policy) {
     latestAllowedDate: s.latestAllowed,
     lastPrompt: b.last_prompt,
     lastPlan: b.last_plan,
+    pendingTransfer: b.pending_transfer
+      ? {
+          id: b.pending_transfer.id,
+          toUser: b.pending_transfer.to_user,
+          requestedBy: b.pending_transfer.requested_by,
+          note: b.pending_transfer.note,
+          createdAt: b.pending_transfer.created_at,
+        }
+      : null,
+  };
+}
+
+/**
+ * The trial as the POS shows it: its last day and what changes after it.
+ * null when the checkpoint was never a trial ("enforce" or "off" set by hand).
+ */
+function trialOf(policy, today) {
+  if (policy.configuredMode !== "record") return null;
+  return {
+    active: policy.mode === "record",
+    endDate: policy.trialEnd,
+    daysLeft: policy.trialEnd ? daysBetween(today, policy.trialEnd) : null,
   };
 }
 
@@ -134,17 +170,19 @@ const DONE = ["cleared", "auto_approved", "approved"];
 
 /**
  * Where the user stands today:
- *   exempt | off | quiet (05:00–09:00) | due (submit plans) | waiting (Owner)
- *   | rejected (resubmit) | revoked (limit revoked) | done
- * `blocking` is true only in enforce mode.
+ *   exempt | off | quiet (05:00–09:00) | due (submit plans) | partial (trial:
+ *   some plans saved) | waiting (Owner) | rejected (resubmit) | revoked
+ *   (limit revoked) | done
+ * `blocking` is true only in enforce mode (or once the trial is over).
  */
 exports.getStatus = async (context) => {
   const [clock, user] = await Promise.all([repo.getClock(), repo.getUser(context.userId)]);
   if (!user) throw fail("USER_NOT_FOUND");
-  const policy = policyOf(clock.settings || {});
   const today = clock.business_date;
+  const policy = policyOf(clock.settings || {}, today);
   const base = {
     mode: policy.mode,
+    trial: trialOf(policy, today),
     businessDate: today,
     previousDate: clock.previous_date,
     nowTime: clock.now_time,
@@ -195,9 +233,10 @@ exports.getStatus = async (context) => {
   else if (checkpoint?.status === "pending") state = "waiting";
   else if (checkpoint?.status === "rejected") state = "rejected";
   else if (inQuietHours(clock.now_time, policy)) state = "quiet";
+  else if (checkpoint?.status === "partial") state = "partial";
   else state = "due";
 
-  const required = ["due", "rejected", "waiting", "revoked"].includes(state);
+  const required = ["due", "partial", "rejected", "waiting", "revoked"].includes(state);
   const blocking = policy.mode === "enforce" && required;
 
   const previousDay = previousRows.map((b) => ({
@@ -242,13 +281,20 @@ exports.getStatus = async (context) => {
       revoked,
       revokedReason: user.credit_limit_revoked_reason || null,
       billsOwed: owed.length,
+      billsTransferring: owed.filter((b) => b.pendingTransfer).length,
     },
   };
 };
 
+/** A plan with nothing typed in it yet (a partial save skips it). */
+const isBlank = (p) => !p || ((typeof p.reason !== "string" || !p.reason.trim()) && !p.promisedDate);
+
 /**
- * Submit today's plans: one per open bill still owed.
- * @param {{ plans: { billId: string, reason: string, promisedDate?: string }[] }} body
+ * Submit today's plans: one per open bill still owed, except bills with an
+ * ownership transfer waiting.
+ * With `partial: true` (trial only), bills with nothing typed are left for
+ * later and the checkpoint is saved as "partial".
+ * @param {{ plans: { billId: string, reason: string, promisedDate?: string }[], partial?: boolean }} body
  */
 exports.submit = async (body = {}, context) => {
   const status = await exports.getStatus(context);
@@ -263,12 +309,27 @@ exports.submit = async (body = {}, context) => {
       .filter((p) => p && UUID_RE.test(p.billId || ""))
       .map((p) => [p.billId, p]),
   );
-  const owed = status.myBills.filter((b) => b.outstanding >= OWED_MIN);
+  const owed = status.myBills.filter((b) => b.outstanding >= OWED_MIN && !b.pendingTransfer);
+
+  const wantsPartial = body.partial === true;
+  if (wantsPartial && status.mode !== "record") {
+    throw fail(
+      "COLLECTION_PARTIAL_NOT_ALLOWED",
+      status.trial?.endDate
+        ? `The trial ended on ${status.trial.endDate}: every open bill needs a plan, a payment or a transfer`
+        : "Every open bill needs a plan, a payment or a transfer",
+    );
+  }
 
   const plans = [];
+  let skipped = 0;
   for (const b of owed) {
     const p = input.get(b.id);
     const label = `${b.invoiceNumber} (${b.customerName || "no name"})`;
+    if (wantsPartial && isBlank(p)) {
+      skipped += 1;
+      continue;
+    }
     if (!p) throw fail("COLLECTION_PLAN_MISSING", `No plan for ${label}`);
 
     const reason = typeof p.reason === "string" ? p.reason.trim().slice(0, 500) : "";
@@ -291,7 +352,8 @@ exports.submit = async (body = {}, context) => {
   const needsOwner = pos.overLimit || pos.revoked || hasExtension || hasLapsed;
 
   let cpStatus;
-  if (plans.length === 0) cpStatus = "cleared";
+  if (skipped > 0) cpStatus = "partial"; // trial: finished later, never sent to the Owners
+  else if (plans.length === 0) cpStatus = "cleared";
   else cpStatus = needsOwner ? "pending" : "auto_approved";
 
   // Within the limit, ordinary plans stand on their own; over it, an Owner
@@ -325,13 +387,15 @@ exports.submit = async (body = {}, context) => {
     .log({
       entity: "collection_checkpoints",
       entity_id: id,
-      action: "COLLECTION_CHECKPOINT_SUBMITTED",
+      action: cpStatus === "partial" ? "COLLECTION_CHECKPOINT_SAVED_PARTIAL" : "COLLECTION_CHECKPOINT_SUBMITTED",
       performed_by: context.userId,
       correlation_id: context.correlationId,
       metadata: {
         business_date: today,
         status: cpStatus,
         bills: plans.length,
+        left_for_later: skipped,
+        transferring: status.position.billsTransferring,
         outstanding: pos.outstanding,
         limit: pos.limit,
         extensions: plans.filter((p) => p.kind === "extension").length,
@@ -343,7 +407,7 @@ exports.submit = async (body = {}, context) => {
   return exports.getStatus(context);
 };
 
-exports._internal = { billState, policyOf, inQuietHours, addDays, daysBetween };
+exports._internal = { billState, policyOf, trialOf, inQuietHours, addDays, daysBetween };
 
 /* ======================================================
    OWNER APPROVAL (ERP → Approvals)
