@@ -132,10 +132,24 @@ describe("submit", () => {
     await expect(service.submit({ plans: [plan(B1, over)] }, waiter)).rejects.toThrow(code);
   });
 
-  it("clears the day when nothing is owed", async () => {
+  it("clears the day on its own when nothing is owed, so the POS opens", async () => {
     repo.listOwnedOpenBills.mockResolvedValue([bill(B1, { payable_amount: "0" })]);
-    await service.submit({ plans: [] }, waiter);
+    const s = await service.getStatus(waiter);
     expect(repo.saveCheckpoint.mock.calls[0][0].status).toBe("cleared");
+    expect(s).toMatchObject({ state: "done", required: false, blocking: false });
+  });
+
+  it("clears a partial or rejected day once nothing is owed", async () => {
+    repo.listOwnedOpenBills.mockResolvedValue([]);
+    saved = { id: "cp1", status: "rejected", plans: [] };
+    expect((await service.getStatus(waiter)).state).toBe("done");
+  });
+
+  it("leaves a revoked user at the checkpoint even with nothing owed", async () => {
+    repo.listOwnedOpenBills.mockResolvedValue([]);
+    repo.getUser.mockResolvedValue({ id: ME, name: "Amy", role: "waitress", credit_limit: "5000", credit_limit_revoked_at: "now" });
+    expect((await service.getStatus(waiter)).state).toBe("revoked");
+    expect(repo.saveCheckpoint).not.toHaveBeenCalled();
   });
 
   it("can't submit twice once done", async () => {
@@ -325,7 +339,7 @@ describe("trial period, partial saves and transfers", () => {
   it("clears the day when every owed bill is being transferred", async () => {
     const transfer = { id: "t1", to_user: { id: "u2", name: "Bob" }, requested_by: { id: ME, name: "Amy" } };
     repo.listOwnedOpenBills.mockResolvedValue([bill(B1, { pending_transfer: transfer })]);
-    await service.submit({ plans: [] }, waiter);
+    expect((await service.getStatus(waiter)).state).toBe("done");
     expect(repo.saveCheckpoint.mock.calls[0][0].status).toBe("cleared");
   });
 });

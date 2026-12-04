@@ -237,6 +237,39 @@ exports.getStatus = async (context) => {
   else if (checkpoint?.status === "partial") state = "partial";
   else state = "due";
 
+  // Nothing to account for (no bill owed, or only ones being transferred):
+  // record the day as cleared, as an empty submit would, and let them in.
+  if (["due", "partial", "rejected"].includes(state) && !owed.some((b) => !b.pendingTransfer)) {
+    const id = await repo.saveCheckpoint(
+      {
+        userId: user.id,
+        businessDate: today,
+        status: "cleared",
+        totalOutstanding: outstanding,
+        creditLimit: limit,
+        overLimit: outstanding > limit,
+        hasExtension: false,
+        hasLapsed: false,
+        mode: policy.mode,
+      },
+      [],
+    );
+    checkpoint = await repo.getCheckpoint(user.id, today);
+    if (checkpoint && DONE.includes(checkpoint.status)) state = "done";
+    if (id) {
+      auditRepo
+        .log({
+          entity: "collection_checkpoints",
+          entity_id: id,
+          action: "COLLECTION_CHECKPOINT_AUTO_CLEARED",
+          performed_by: user.id,
+          correlation_id: context.correlationId,
+          metadata: { business_date: today, transferring: owed.length },
+        })
+        .catch(() => {});
+    }
+  }
+
   const required = ["due", "partial", "rejected", "waiting", "revoked"].includes(state);
   const blocking = policy.mode === "enforce" && required;
 
