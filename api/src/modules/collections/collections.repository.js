@@ -59,12 +59,17 @@ exports.getCheckpointById = async (id) => {
   return rows[0] || null;
 };
 
-/** Every bill of a business day (all staff): the handover summary. */
+/**
+ * Every bill of a business day (all staff): the handover summary. A
+ * written-off bill is listed but owes nothing (the debt left the books).
+ */
 exports.listBusinessDayBills = async (businessDate) => {
   const { rows } = await pool.query(
     `SELECT b.id, b.invoice_number, b.customer_name, b.status, b.created_at,
             ow.name AS owner_name, b.owner_id, cu.name AS entered_by,
-            bt.total, bt.amount_paid, bt.pending_amount, bt.balance_due
+            bt.total, bt.amount_paid,
+            CASE WHEN b.status = 'written_off' THEN 0 ELSE bt.pending_amount END AS pending_amount,
+            CASE WHEN b.status = 'written_off' THEN 0 ELSE bt.balance_due END AS balance_due
      FROM bills b
      JOIN bill_totals bt ON bt.bill_id = b.id
      LEFT JOIN profiles ow ON ow.id = b.owner_id

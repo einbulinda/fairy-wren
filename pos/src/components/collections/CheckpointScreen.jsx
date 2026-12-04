@@ -134,7 +134,11 @@ const PreviousNight = ({ day }) => {
                     <td className="py-2 pr-3 text-right text-gray-200">{formatCurrency(b.total)}</td>
                     <td className="py-2 pr-3 text-right text-green-400">{formatCurrency(b.paid)}</td>
                     <td className={`py-2 text-right font-semibold ${b.outstanding > 0 ? "text-yellow-400" : "text-gray-500"}`}>
-                      {b.outstanding > 0 ? formatCurrency(b.outstanding) : "Paid"}
+                      {b.status === "written_off"
+                        ? "Written off"
+                        : b.outstanding > 0
+                          ? formatCurrency(b.outstanding)
+                          : "Paid"}
                     </td>
                   </tr>
                 ))}

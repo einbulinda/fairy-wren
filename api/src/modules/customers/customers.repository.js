@@ -99,7 +99,9 @@ exports.getAccountBills = async (customerId, filters = {}) => {
     SELECT
       b.id, b.invoice_number, b.customer_name, b.status, b.created_at,
       json_build_object('id', p.id, 'name', p.name) AS created_by_user,
-      bt.total AS total_amount, bt.amount_paid AS total_paid, bt.balance_due,
+      bt.total AS total_amount, bt.amount_paid AS total_paid,
+      -- a written-off bill is no longer owed (as in the account's balance)
+      CASE WHEN b.status = 'written_off' THEN 0 ELSE bt.balance_due END AS balance_due,
       (
         SELECT COALESCE(json_agg(json_build_object(
           'id', r.id, 'round_number', r.round_number,

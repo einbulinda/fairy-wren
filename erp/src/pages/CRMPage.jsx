@@ -42,12 +42,14 @@ const STATUS_BADGE = {
   completed: "bg-emerald-500/20 text-emerald-400",
   awaiting_confirmation: "bg-blue-500/20 text-blue-400",
   cancelled: "bg-surface-600/30 text-surface-400",
+  written_off: "bg-rose-500/20 text-rose-300",
 };
 const STATUS_LABEL = {
   open: "Open",
   completed: "Closed",
   awaiting_confirmation: "Pending",
   cancelled: "Cancelled",
+  written_off: "Written off",
 };
 
 // ─── Shared utility ────────────────────────────────────────────────────────
