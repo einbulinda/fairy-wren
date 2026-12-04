@@ -152,23 +152,31 @@ exports.findBillById = async (id) => {
   }
 };
 
+const ACTIVE_STATUSES = ["open", "awaiting_confirmation"];
+
 exports.listBills = async (filters = {}) => {
   try {
-    const page = Math.max(1, parseInt(filters.page) || 1);
-    const limit = Math.min(1000, Math.max(1, parseInt(filters.limit) || 50));
-    const offset = (page - 1) * limit;
-
     const conditions = [];
     const params = [];
+    let statuses = null;
 
     if (filters.active === "true" || filters.active === true) {
-      params.push(["open", "awaiting_confirmation"]);
-      conditions.push(`b.status = ANY($${params.length}::text[])`);
+      statuses = ACTIVE_STATUSES;
     } else if (filters.status) {
-      const statuses = filters.status.split(",").map((s) => s.trim());
+      statuses = filters.status.split(",").map((s) => s.trim());
+    }
+    if (statuses) {
       params.push(statuses);
       conditions.push(`b.status = ANY($${params.length}::text[])`);
     }
+
+    // Active bills (open / awaiting confirmation) come back whole unless a
+    // limit is asked for: a page of 50 hid older bills from the POS lists.
+    const onlyActive = statuses && statuses.every((s) => ACTIVE_STATUSES.includes(s));
+    const page = Math.max(1, parseInt(filters.page) || 1);
+    const limit =
+      !filters.limit && onlyActive ? null : Math.min(1000, Math.max(1, parseInt(filters.limit) || 50));
+    const offset = limit ? (page - 1) * limit : 0;
 
     if (filters.startDate) {
       params.push(filters.startDate);
@@ -252,9 +260,9 @@ exports.listBills = async (filters = {}) => {
       count,
       pagination: {
         page,
-        limit,
+        limit: limit ?? count,
         total: count,
-        totalPages: Math.ceil(count / limit),
+        totalPages: limit ? Math.ceil(count / limit) : 1,
       },
     };
   } catch (error) {
