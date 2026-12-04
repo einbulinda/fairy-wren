@@ -107,13 +107,36 @@ export const MpesaService = {
     }
   },
 
-  // GET /mpesa/stk?billId= → latest prompts for a bill, newest first
-  async stkList(billId) {
+  // GET /mpesa/stk?billId= | ?batchId= → latest prompts, newest first.
+  // Pass a bill id, or { batchId } for a batch prompt.
+  async stkList(target) {
     try {
-      const { data } = await api.get(`${BASE_PATH}/stk`, { params: { billId } });
+      const params = typeof target === "string" ? { billId: target } : target;
+      const { data } = await api.get(`${BASE_PATH}/stk`, { params });
       return data.data;
     } catch (error) {
       throw normalizeError(error, "Error loading M-Pesa prompts.");
+    }
+  },
+
+  // POST /mpesa/stk/batches { billIds } → { id, reference, customerName, payable, bills, prompts }
+  // One prompt for several bills of a customer, under a temporary FB… reference.
+  async stkCreateBatch(billIds) {
+    try {
+      const { data } = await api.post(`${BASE_PATH}/stk/batches`, { billIds });
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error preparing the prompt for these bills.");
+    }
+  },
+
+  // GET /mpesa/stk/batches/:id
+  async stkGetBatch(id) {
+    try {
+      const { data } = await api.get(`${BASE_PATH}/stk/batches/${id}`);
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error loading the batch.");
     }
   },
 

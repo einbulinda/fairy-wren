@@ -11,6 +11,8 @@ import {
   AlertTriangle,
   Ban,
   Loader2,
+  ChevronDown,
+  Layers,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -18,6 +20,8 @@ import { useAppStore } from "@/store/app.store";
 import { BillsService } from "@/services/bills.service";
 import { MpesaService } from "@/services/mpesa.service";
 import StkModal from "@/components/mpesa/StkPromptModal";
+import BatchPromptModal from "@/components/mpesa/BatchPromptModal";
+import { groupBillsByCustomer } from "@/utils/billGroups";
 import { canSendStk } from "@/utils/mpesa";
 import { formatCurrency, titleCase } from "@/utils/common";
 
@@ -155,6 +159,97 @@ const BillRow = ({ bill, canPrompt, onPrompt, canVoid, onVoid }) => {
   );
 };
 
+/**
+ * A customer's open bills as one card: their total, one M-Pesa prompt for all
+ * of them (temporary batch reference), and each bill with its own prompt.
+ */
+const CustomerBills = ({ group, canPrompt, onPrompt, onPromptAll, canVoid, onVoid }) => {
+  const [open, setOpen] = useState(false);
+  const balance = group.bills.reduce((t, b) => t + b.balance, 0);
+  const promptable = group.bills.filter((b) => b.payable >= 1);
+  const promptableTotal = promptable.reduce((t, b) => t + b.payable, 0);
+  const oldest = Math.max(...group.bills.map((b) => ageDays(b.billDate)));
+  const old = oldest >= OLD_BILL_DAYS;
+  const veryOld = oldest >= OLD_BILL_DAYS * 4;
+
+  return (
+    <div
+      className={`bg-gray-900/60 border rounded-xl overflow-hidden ${
+        veryOld ? "border-red-500/50" : old ? "border-amber-500/50" : "border-gray-700"
+      }`}
+    >
+      {/* Header: the customer's totals, tinted to set it apart from the bills */}
+      <div className="p-3 flex flex-col sm:flex-row sm:items-center gap-3 bg-yellow-500/10">
+        <button onClick={() => setOpen((o) => !o)} className="min-w-0 flex-1 text-left" aria-expanded={open}>
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="text-white font-semibold truncate">{titleCase(group.name) || "—"}</p>
+            <span className="px-2 py-0.5 rounded-full bg-gray-700 text-[11px] font-medium text-gray-300">
+              {group.bills.length} bills
+            </span>
+            {old && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] flex items-center gap-1 ${
+                  veryOld ? "bg-red-500/20 text-red-400" : "bg-amber-500/20 text-amber-400"
+                }`}
+              >
+                <AlertTriangle size={11} /> Oldest open {oldest} days
+              </span>
+            )}
+            <ChevronDown size={16} className={`text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
+          </div>
+          <p className="text-xs text-gray-500 mt-0.5 font-mono truncate">
+            {group.bills.map((b) => b.invoiceNumber).join(" · ")}
+          </p>
+        </button>
+        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+          <div className="text-right">
+            <p className="text-[11px] uppercase text-gray-500">Total balance</p>
+            <p className="text-base font-bold text-yellow-400">{formatCurrency(balance)}</p>
+          </div>
+          {canPrompt && promptable.length >= 2 && (
+            <button
+              onClick={() => onPromptAll(group, promptable)}
+              title="One M-Pesa prompt for all these bills, split oldest first"
+              className="flex items-center gap-1.5 px-3 py-2 bg-green-600 hover:bg-green-700 rounded-lg text-sm font-semibold text-white"
+            >
+              <Layers size={16} /> Prompt all {formatCurrency(promptableTotal)}
+            </button>
+          )}
+        </div>
+      </div>
+      {open && (
+        <div className="border-t border-yellow-500/20 py-2 pr-2 pl-3">
+          <div className="grid gap-2 pl-3 border-l-2 border-yellow-500/30">
+          {group.bills.map((b) => (
+              <BillRow key={b.id} bill={b} canPrompt={canPrompt} onPrompt={onPrompt} canVoid={canVoid} onVoid={onVoid} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** Bills grouped by customer: one card per customer with two or more bills. */
+const GroupedBills = ({ bills, ...rest }) => (
+  <div className="grid gap-2 xl:grid-cols-2">
+    {groupBillsByCustomer(bills).map((g) =>
+      g.bills.length === 1 ? (
+        <BillRow
+          key={g.key}
+          bill={g.bills[0]}
+          canPrompt={rest.canPrompt}
+          onPrompt={rest.onPrompt}
+          canVoid={rest.canVoid}
+          onVoid={rest.onVoid}
+        />
+      ) : (
+        <CustomerBills key={g.key} group={g} {...rest} />
+      ),
+    )}
+  </div>
+);
+
 const Section = ({ title, subtitle, group, empty, children }) => (
   <section className="space-y-2">
     <div className="flex items-end justify-between gap-3 border-b border-gray-700 pb-1.5">
@@ -260,6 +355,7 @@ const OpenBillsView = () => {
   const [q, setQ] = useState("");
   const [stkEnabled, setStkEnabled] = useState(false);
   const [promptBill, setPromptBill] = useState(null);
+  const [promptGroup, setPromptGroup] = useState(null); // { name, bills }
   const [voidBill, setVoidBill] = useState(null);
   const [onlyOld, setOnlyOld] = useState(false);
   const canVoid = ["owner", "admin"].includes(user?.role) || !!user?.permissions?.includes("approve_payments");
@@ -460,11 +556,14 @@ const OpenBillsView = () => {
               group={inRange}
               empty={q ? "No bills match" : "No open bills were opened in this range"}
             >
-              <div className="grid gap-2 xl:grid-cols-2">
-                {inRange.bills.map((b) => (
-                  <BillRow key={b.id} bill={b} canPrompt={canPrompt} onPrompt={setPromptBill} canVoid={canVoid} onVoid={setVoidBill} />
-                ))}
-              </div>
+              <GroupedBills
+                bills={inRange.bills}
+                canPrompt={canPrompt}
+                onPrompt={setPromptBill}
+                onPromptAll={(g, bills) => setPromptGroup({ name: g.name, bills })}
+                canVoid={canVoid}
+                onVoid={setVoidBill}
+              />
             </Section>
             <Section
               title="Carried forward"
@@ -472,17 +571,28 @@ const OpenBillsView = () => {
               group={carried}
               empty={q ? "No bills match" : "Nothing carried forward"}
             >
-              <div className="grid gap-2 xl:grid-cols-2">
-                {carried.bills.map((b) => (
-                  <BillRow key={b.id} bill={b} canPrompt={canPrompt} onPrompt={setPromptBill} canVoid={canVoid} onVoid={setVoidBill} />
-                ))}
-              </div>
+              <GroupedBills
+                bills={carried.bills}
+                canPrompt={canPrompt}
+                onPrompt={setPromptBill}
+                onPromptAll={(g, bills) => setPromptGroup({ name: g.name, bills })}
+                canVoid={canVoid}
+                onVoid={setVoidBill}
+              />
             </Section>
           </div>
         )
       )}
 
       {promptBill && <StkModal bill={promptBill} onClose={() => setPromptBill(null)} onPaid={load} />}
+      {promptGroup && (
+        <BatchPromptModal
+          customerName={promptGroup.name}
+          bills={promptGroup.bills}
+          onClose={() => setPromptGroup(null)}
+          onPaid={load}
+        />
+      )}
       {voidBill && (
         <VoidModal
           bill={voidBill}

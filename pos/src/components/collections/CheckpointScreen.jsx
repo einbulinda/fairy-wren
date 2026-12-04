@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Layers,
   Loader2,
   LogOut,
   Moon,
@@ -23,6 +24,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { CollectionsService } from "@/services/collections.service";
 import { MpesaService } from "@/services/mpesa.service";
 import StkPromptModal from "@/components/mpesa/StkPromptModal";
+import BatchPromptModal from "@/components/mpesa/BatchPromptModal";
 import TransferBillModal from "@/components/bills/TransferBillModal";
 import SwitchUserModal from "@/components/layout/SwitchUserModal";
 import { canSendStk } from "@/utils/mpesa";
@@ -300,7 +302,7 @@ const planMissing = (b, p) =>
  * urgent due date, and one reason + date applied to all of them. Expanded,
  * each bill can be prompted or given its own plan.
  */
-const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, onTransfer, readOnlyPlans, editing }) => {
+const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, onPromptAll, onTransfer, readOnlyPlans, editing }) => {
   const [open, setOpen] = useState(false);
   const [label, tone] = DUE_BADGE[group.worst.dueState](group.worst);
   // Bills being transferred need no plan: the group's reason and date skip them.
@@ -314,6 +316,9 @@ const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, on
   const decided = readOnlyPlans ? group.bills.map((b) => readOnlyPlans.get(b.id)).filter(Boolean) : [];
 
   const applyAll = (patch) => toPlan.forEach((b) => setPlan(b.id, { ...planFor(b), ...patch }));
+  // One prompt for all of them (bills being transferred are left out).
+  const promptable = toPlan.filter((b) => b.outstanding >= 1);
+  const promptableTotal = promptable.reduce((t, b) => t + b.outstanding, 0);
 
   return (
     <div
@@ -366,6 +371,18 @@ const CustomerGroup = ({ group, planFor, setPlan, today, canPrompt, onPrompt, on
           <ChevronDown size={18} className={`text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
         </div>
       </button>
+
+      {canPrompt && onPromptAll && promptable.length >= 2 && (
+        <div className="px-3 pb-2">
+          <button
+            onClick={() => onPromptAll(group, promptable)}
+            title="One M-Pesa prompt for all these bills, split oldest first"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-semibold text-white"
+          >
+            <Layers size={14} /> M-Pesa prompt for all {formatCurrency(promptableTotal)}
+          </button>
+        </div>
+      )}
 
       {editing && toPlan.length > 0 && (
         <div className="px-3 pb-3 grid gap-2 sm:grid-cols-[1fr_auto]">
@@ -483,6 +500,7 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [promptBill, setPromptBill] = useState(null);
+  const [promptGroup, setPromptGroup] = useState(null); // { name, bills }
   const [transfer, setTransfer] = useState(null); // { bill, mode: "request" | "pending" }
   const [switching, setSwitching] = useState(false);
   const [stkEnabled, setStkEnabled] = useState(false);
@@ -725,6 +743,7 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
                       today={today}
                       canPrompt={allowPrompt && stkEnabled}
                       onPrompt={setPromptBill}
+                      onPromptAll={(grp, bills) => setPromptGroup({ name: grp.name, bills })}
                       onTransfer={openTransfer}
                       readOnlyPlans={editing ? null : submittedPlans}
                       editing={editing}
@@ -786,6 +805,14 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
           mode={transfer.mode}
           onClose={() => setTransfer(null)}
           onDone={() => onRefresh()}
+        />
+      )}
+      {promptGroup && (
+        <BatchPromptModal
+          customerName={promptGroup.name}
+          bills={promptGroup.bills}
+          onClose={() => setPromptGroup(null)}
+          onPaid={() => onRefresh()}
         />
       )}
       {promptBill && (

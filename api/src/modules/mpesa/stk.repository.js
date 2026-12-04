@@ -1,16 +1,18 @@
 const pool = require("../../config/db");
 
 const COLUMNS = `
-  r.id, r.bill_id, r.requested_by, r.phone, r.amount, r.account_ref,
+  r.id, r.bill_id, r.batch_id, r.requested_by, r.phone, r.amount, r.account_ref,
   r.merchant_request_id, r.checkout_request_id, r.status, r.result_code,
   r.result_desc, r.mpesa_receipt, r.paid_amount, r.paid_at, r.paid_via,
   r.mpesa_transaction_id, r.problem, r.created_at, r.updated_at,
-  b.customer_name AS bill_name, p.name AS requested_by_name`;
+  COALESCE(b.customer_name, sb.customer_name) AS bill_name, sb.reference AS batch_reference,
+  p.name AS requested_by_name`;
 
 const FROM = `
   FROM mpesa_stk_requests r
-  LEFT JOIN bills b    ON b.id = r.bill_id
-  LEFT JOIN profiles p ON p.id = r.requested_by`;
+  LEFT JOIN bills b              ON b.id = r.bill_id
+  LEFT JOIN mpesa_stk_batches sb ON sb.id = r.batch_id
+  LEFT JOIN profiles p           ON p.id = r.requested_by`;
 
 exports.getRequest = async (id) => {
   const { rows } = await pool.query(`SELECT ${COLUMNS} ${FROM} WHERE r.id = $1`, [id]);
@@ -116,4 +118,136 @@ exports.expireStale = async (afterSeconds) => {
     [afterSeconds],
   );
   return rows[0].count;
+};
+
+/* ======================================================
+   BATCHES: one prompt for several bills of a customer
+   (migration 20261205_001)
+   ====================================================== */
+
+const BATCH_SQL = `
+  SELECT sb.id, sb.reference, sb.customer_name, sb.total, sb.created_by, sb.created_at,
+         COALESCE((
+           SELECT json_agg(json_build_object(
+                    'bill_id', bb.bill_id, 'position', bb.position, 'amount', bb.amount,
+                    'invoice_number', b.invoice_number, 'customer_name', b.customer_name,
+                    'status', b.status, 'payable', bt.payable_amount)
+                  ORDER BY bb.position)
+           FROM mpesa_stk_batch_bills bb
+           JOIN bills b        ON b.id = bb.bill_id
+           JOIN bill_totals bt ON bt.bill_id = bb.bill_id
+           WHERE bb.batch_id = sb.id), '[]'::json) AS bills
+  FROM mpesa_stk_batches sb`;
+
+exports.getBatch = async (id) => {
+  const { rows } = await pool.query(`${BATCH_SQL} WHERE sb.id = $1`, [id]);
+  return rows[0] || null;
+};
+
+/**
+ * A recent batch for exactly these bills with no paid prompt yet: opening the
+ * group again keeps its reference instead of issuing a new one.
+ */
+exports.findReusableBatch = async (billIds, maxAgeHours) => {
+  const { rows } = await pool.query(
+    `${BATCH_SQL}
+     WHERE sb.created_at > now() - make_interval(hours => $2)
+       AND NOT EXISTS (SELECT 1 FROM mpesa_stk_requests r WHERE r.batch_id = sb.id AND r.status = 'paid')
+       AND (SELECT array_agg(bb.bill_id ORDER BY bb.bill_id) FROM mpesa_stk_batch_bills bb WHERE bb.batch_id = sb.id)
+           = (SELECT array_agg(x ORDER BY x) FROM unnest($1::uuid[]) x)
+     ORDER BY sb.created_at DESC
+     LIMIT 1`,
+    [billIds, maxAgeHours],
+  );
+  return rows[0] || null;
+};
+
+/**
+ * Create a batch for open bills that can still take money, oldest first.
+ * Returns null when fewer than two such bills are left.
+ */
+exports.createBatch = async ({ billIds, userId }) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: bills } = await client.query(
+      `SELECT b.id, b.customer_name, bt.payable_amount
+       FROM bills b JOIN bill_totals bt ON bt.bill_id = b.id
+       WHERE b.id = ANY($1::uuid[])
+         AND b.status IN ('open', 'awaiting_confirmation')
+         AND bt.payable_amount > 0
+       ORDER BY b.created_at, b.id`,
+      [billIds],
+    );
+    if (bills.length < 2) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    const total = bills.reduce((t, b) => t + Number(b.payable_amount), 0);
+    const { rows } = await client.query(
+      `INSERT INTO mpesa_stk_batches (customer_name, total, created_by) VALUES ($1, $2, $3) RETURNING id`,
+      [bills[0].customer_name, total, userId],
+    );
+    const id = rows[0].id;
+    for (const [i, b] of bills.entries()) {
+      await client.query(
+        "INSERT INTO mpesa_stk_batch_bills (batch_id, bill_id, position, amount) VALUES ($1, $2, $3, $4)",
+        [id, b.id, i + 1, b.payable_amount],
+      );
+    }
+    await client.query("COMMIT");
+    return exports.getBatch(id);
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+/** Seconds since the batch's last prompt, and whether one is in flight. */
+exports.getBatchPromptState = async (batchId) => {
+  const { rows } = await pool.query(
+    `SELECT EXTRACT(EPOCH FROM now() - MAX(created_at))::int AS seconds_since_last,
+            BOOL_OR(status IN ('pending', 'waiting'))      AS active
+     FROM mpesa_stk_requests WHERE batch_id = $1`,
+    [batchId],
+  );
+  return rows[0];
+};
+
+/**
+ * A prompt in flight that would pay any of these bills: for the bill itself,
+ * or for a batch it is in. `exceptBatchId` leaves out that batch's prompts.
+ */
+exports.findActivePromptForBills = async (billIds, exceptBatchId = null) => {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.account_ref, r.bill_id, r.batch_id
+     FROM mpesa_stk_requests r
+     WHERE r.status IN ('pending', 'waiting')
+       AND (r.bill_id = ANY($1::uuid[])
+            OR r.batch_id IN (SELECT bb.batch_id FROM mpesa_stk_batch_bills bb WHERE bb.bill_id = ANY($1::uuid[])))
+       AND r.batch_id IS DISTINCT FROM $2
+     LIMIT 1`,
+    [billIds, exceptBatchId],
+  );
+  return rows[0] || null;
+};
+
+exports.createBatchRequest = async ({ batchId, userId, phone, amount, tokenHash }) => {
+  const { rows } = await pool.query(
+    `INSERT INTO mpesa_stk_requests (batch_id, requested_by, phone, amount, account_ref, callback_token_hash)
+     SELECT $1, $2, $3, $4, sb.reference, $5 FROM mpesa_stk_batches sb WHERE sb.id = $1
+     RETURNING id, account_ref`,
+    [batchId, userId, phone, amount, tokenHash],
+  );
+  return rows[0];
+};
+
+exports.listForBatch = async (batchId, limit = 10) => {
+  const { rows } = await pool.query(
+    `SELECT ${COLUMNS} ${FROM} WHERE r.batch_id = $1 ORDER BY r.created_at DESC LIMIT $2`,
+    [batchId, limit],
+  );
+  return rows;
 };

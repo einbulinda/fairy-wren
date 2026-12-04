@@ -118,7 +118,23 @@ exports.getStkRequest = async (req, res, next) => {
 
 exports.listStkRequests = async (req, res, next) => {
   try {
-    respond(res, 200, await stkService.listForBill(req.query.billId, buildContext(req)));
+    respond(res, 200, await stkService.listForBill(req.query.billId, buildContext(req), req.query.batchId));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.createStkBatch = async (req, res, next) => {
+  try {
+    respond(res, 200, await stkService.createBatch(req.body, buildContext(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getStkBatch = async (req, res, next) => {
+  try {
+    respond(res, 200, await stkService.getBatch(req.params.id, buildContext(req)));
   } catch (err) {
     next(err);
   }

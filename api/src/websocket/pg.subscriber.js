@@ -189,6 +189,7 @@ function handleMpesaStkChange(row) {
     {
       id: row.id,
       billId: row.bill_id,
+      batchId: row.batch_id ?? null,
       requestedBy: row.requested_by,
       amount: Number(row.amount),
       accountRef: row.account_ref,

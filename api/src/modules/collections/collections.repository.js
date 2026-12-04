@@ -89,7 +89,9 @@ exports.listOwnedOpenBills = async (userId) => {
             b.collection_extended_until::text AS extended_until,
             bt.total, bt.amount_paid, bt.pending_amount, bt.balance_due, bt.payable_amount,
             (SELECT json_build_object('status', r.status, 'at', r.created_at)
-               FROM mpesa_stk_requests r WHERE r.bill_id = b.id
+               FROM mpesa_stk_requests r
+              WHERE r.bill_id = b.id
+                 OR r.batch_id IN (SELECT bb.batch_id FROM mpesa_stk_batch_bills bb WHERE bb.bill_id = b.id)
               ORDER BY r.created_at DESC LIMIT 1) AS last_prompt,
             (SELECT json_build_object('kind', p.kind, 'reason', p.reason, 'promised_date', p.promised_date::text,
                                       'status', p.status, 'at', p.created_at)

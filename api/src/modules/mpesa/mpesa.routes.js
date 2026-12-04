@@ -15,6 +15,9 @@ router.post("/transactions/:id/allocate", requirePermission("allocate_mpesa"), c
 router.get("/stk/config", requirePermission("send_mpesa_stk"), controller.getStkConfig);
 router.get("/stk", requirePermission("send_mpesa_stk"), controller.listStkRequests);
 router.post("/stk", requirePermission("send_mpesa_stk"), controller.initiateStk);
+// One prompt for several bills of a customer (temporary FB… reference)
+router.post("/stk/batches", requirePermission("send_mpesa_stk"), controller.createStkBatch);
+router.get("/stk/batches/:id", requirePermission("send_mpesa_stk"), controller.getStkBatch);
 router.get("/stk/:id", requirePermission("send_mpesa_stk"), controller.getStkRequest);
 
 // POS "M-Pesa Payments": last 48 hours, bills closed / still owing, excess (masked numbers)

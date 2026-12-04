@@ -38,13 +38,19 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
  *
  * Renders nothing unless prompts are switched on (KCB_STK_ENABLED).
  *
+ * For several bills of a customer, pass `batchId` instead of `billId`
+ * (see BatchPromptModal): the money is split over the batch's bills.
+ *
  * @param {object}  props
- * @param {string}  props.billId
- * @param {number}  props.amountToCover  what the bill still needs
+ * @param {string}  [props.billId]
+ * @param {string}  [props.batchId]
+ * @param {number}  props.amountToCover  what the bill (or the batch) still needs
  * @param {boolean} props.disabled
  * @param {(prompt: object) => void} props.onPaid
  */
-const MpesaStkPanel = ({ billId, amountToCover, disabled, onPaid }) => {
+const MpesaStkPanel = ({ billId, batchId, amountToCover, disabled, onPaid }) => {
+  const target = batchId ? { batchId } : billId ? { billId } : null;
+  const targetKey = batchId || billId;
   const [config, setConfig] = useState(null);
   const [phone, setPhone] = useState("");
   const [amount, setAmount] = useState("");
@@ -65,11 +71,11 @@ const MpesaStkPanel = ({ billId, amountToCover, disabled, onPaid }) => {
     };
   }, []);
 
-  // Pick up a prompt still in flight for this bill (modal reopened).
+  // Pick up a prompt still in flight for this bill or batch (modal reopened).
   useEffect(() => {
-    if (!config?.enabled || !billId) return undefined;
+    if (!config?.enabled || !targetKey) return undefined;
     let alive = true;
-    MpesaService.stkList(billId)
+    MpesaService.stkList(batchId ? { batchId } : billId)
       .then((list) => {
         const latest = Array.isArray(list) ? list[0] : null;
         if (alive && latest?.active) setPrompt(latest);
@@ -78,7 +84,7 @@ const MpesaStkPanel = ({ billId, amountToCover, disabled, onPaid }) => {
     return () => {
       alive = false;
     };
-  }, [config?.enabled, billId]);
+  }, [config?.enabled, targetKey, batchId, billId]);
 
   // Default amount: what the bill still needs (whole shillings).
   useEffect(() => {
@@ -129,7 +135,7 @@ const MpesaStkPanel = ({ billId, amountToCover, disabled, onPaid }) => {
     }
   }, [prompt, onPaid]);
 
-  if (!config?.enabled || !billId) return null;
+  if (!config?.enabled || !target) return null;
 
   const normalized = normalizeStkPhone(phone);
   const amountNum = Number(amount);
@@ -164,7 +170,7 @@ const MpesaStkPanel = ({ billId, amountToCover, disabled, onPaid }) => {
     try {
       setPrompt(
         await MpesaService.stkSend({
-          billId,
+          ...target,
           phone: normalized,
           amount: amountNum,
         }),
@@ -338,8 +344,10 @@ const MpesaStkPanel = ({ billId, amountToCover, disabled, onPaid }) => {
             )}
           </button>
           <p className="text-[11px] text-gray-500">
-            The customer gets a PIN prompt for this amount. The bill updates by
-            itself once they pay.
+            The customer gets a PIN prompt for this amount.{" "}
+            {batchId
+              ? "It is split over the bills, oldest first, once they pay."
+              : "The bill updates by itself once they pay."}
           </p>
         </>
       )}

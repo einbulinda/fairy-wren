@@ -3,6 +3,10 @@
  * callback (or the till IPN) applies the payment. See
  * plans/KCB_STK_PUSH_IMPLEMENTATION_PLAN.md and migration 20261126_002.
  *
+ * Batches (migration 20261205_001): one prompt for several open bills of a
+ * customer. The batch has a temporary reference (FB…, the prompt's account
+ * reference); the money is split over its bills, oldest first.
+ *
  * Configuration (api/.env):
  *   KCB_STK_ENABLED=true          shows the POS button and allows prompts
  *   KCB_STK_TILL_NUMBER           our KCB till (invoiceNumber prefix)
@@ -31,6 +35,10 @@ const PROMPT_TIMEOUT_SECONDS = 180;
 const RESEND_COOLDOWN_SECONDS = 20;
 /** M-Pesa's per-transaction maximum. */
 const MAX_AMOUNT = 250000;
+/** Bills in one batch prompt. */
+const MAX_BATCH_BILLS = 30;
+/** Opening the same bills again within this time keeps the batch's reference. */
+const BATCH_REUSE_HOURS = 12;
 const CALLBACK_MAX_LENGTH = 50;
 /** Callback token length: 12 when the URL allows, never below 10 (~59 bits). */
 const TOKEN_MAX_LENGTH = 12;
@@ -153,6 +161,8 @@ function toDto(row, context) {
   return {
     id: row.id,
     billId: row.bill_id,
+    batchId: row.batch_id ?? null,
+    batchReference: row.batch_reference ?? null,
     billName: row.bill_name,
     amount: Number(row.amount),
     accountRef: row.account_ref,
@@ -191,11 +201,8 @@ exports.getConfig = async () => {
   };
 };
 
-/**
- * Send a PIN prompt to the customer's phone for (part of) a bill.
- * @param {{ billId:string, phone:string, amount:number|string }} input
- */
-exports.initiate = async (input, context) => {
+/** Configuration, phone and amount checks shared by bill and batch prompts. */
+function checkPromptInput(input) {
   const cfg = config();
   if (!cfg.enabled) throw fail("MPESA_STK_DISABLED");
   const problems = configProblems(cfg);
@@ -204,9 +211,6 @@ exports.initiate = async (input, context) => {
     throw fail("MPESA_STK_NOT_CONFIGURED", problems.join("; "));
   }
 
-  const billId = input?.billId;
-  if (!UUID_RE.test(billId || "")) throw fail("MPESA_BILL_NOT_FOUND");
-
   const phone = normalizeStkPhone(input?.phone);
   if (!phone) throw fail("MPESA_STK_INVALID_PHONE");
 
@@ -214,6 +218,33 @@ exports.initiate = async (input, context) => {
   if (!Number.isInteger(amount) || amount < 1 || amount > MAX_AMOUNT) {
     throw fail("MPESA_STK_INVALID_AMOUNT", `whole shillings from 1 to ${MAX_AMOUNT.toLocaleString()}`);
   }
+  return { cfg, phone, amount };
+}
+
+/** Refuse when a prompt that would pay one of these bills is already waiting. */
+async function assertNoOverlappingPrompt(billIds, exceptBatchId = null) {
+  const active = await repo.findActivePromptForBills(billIds, exceptBatchId);
+  if (active) {
+    throw fail(
+      "MPESA_STK_ALREADY_ACTIVE",
+      active.batch_id
+        ? `a prompt for these bills together (${active.account_ref}) is waiting`
+        : `a prompt for bill ${active.account_ref} is waiting`,
+    );
+  }
+}
+
+/**
+ * Send a PIN prompt to the customer's phone for (part of) a bill, or for a
+ * batch of bills (`batchId`, see createBatch).
+ * @param {{ billId?:string, batchId?:string, phone:string, amount:number|string }} input
+ */
+exports.initiate = async (input, context) => {
+  if (input?.batchId) return initiateBatch(input, context);
+  const { cfg, phone, amount } = checkPromptInput(input);
+
+  const billId = input?.billId;
+  if (!UUID_RE.test(billId || "")) throw fail("MPESA_BILL_NOT_FOUND");
 
   const bill = await mpesaRepo.getPayableBill(billId);
   if (!bill) throw fail("MPESA_BILL_NOT_FOUND");
@@ -227,14 +258,60 @@ exports.initiate = async (input, context) => {
   if (state?.seconds_since_last != null && state.seconds_since_last < RESEND_COOLDOWN_SECONDS) {
     throw fail("MPESA_STK_TOO_SOON", `try again in ${RESEND_COOLDOWN_SECONDS - state.seconds_since_last}s`);
   }
+  await assertNoOverlappingPrompt([billId]);
 
+  return sendPrompt({
+    cfg,
+    context,
+    create: (tokenHash) => repo.createRequest({ billId, userId: context.userId, phone, amount, tokenHash }),
+    phone,
+    amount,
+    audit: { bill_id: billId, amount },
+  });
+};
+
+/** A batch prompt: the money is split over the batch's open bills. */
+async function initiateBatch(input, context) {
+  const { cfg, phone, amount } = checkPromptInput(input);
+
+  const batchId = input.batchId;
+  if (!UUID_RE.test(batchId || "")) throw fail("MPESA_STK_BATCH_NOT_FOUND");
+  const batch = await repo.getBatch(batchId);
+  if (!batch) throw fail("MPESA_STK_BATCH_NOT_FOUND");
+
+  const open = batchOpenBills(batch);
+  if (!open.length) throw fail("MPESA_BILL_NOT_PAYABLE", "the bills in this batch are settled or closed");
+  const payable = Math.floor(open.reduce((t, b) => t + Number(b.payable), 0));
+  if (amount > payable) {
+    throw fail("MPESA_EXCEEDS_BILL_BALANCE", `these bills can take at most ${payable}`);
+  }
+
+  const state = await repo.getBatchPromptState(batchId);
+  if (state?.active) throw fail("MPESA_STK_ALREADY_ACTIVE");
+  if (state?.seconds_since_last != null && state.seconds_since_last < RESEND_COOLDOWN_SECONDS) {
+    throw fail("MPESA_STK_TOO_SOON", `try again in ${RESEND_COOLDOWN_SECONDS - state.seconds_since_last}s`);
+  }
+  await assertNoOverlappingPrompt(open.map((b) => b.bill_id), batchId);
+
+  return sendPrompt({
+    cfg,
+    context,
+    create: (tokenHash) => repo.createBatchRequest({ batchId, userId: context.userId, phone, amount, tokenHash }),
+    phone,
+    amount,
+    audit: { batch_id: batchId, bill_ids: open.map((b) => b.bill_id), amount },
+  });
+}
+
+/** Create the prompt row, push it to KCB and record the outcome. */
+async function sendPrompt({ cfg, context, create, phone, amount, audit }) {
   const token = newCallbackToken(tokenLength(cfg.callbackBase));
   let row;
   try {
-    row = await repo.createRequest({ billId, userId: context.userId, phone, amount, tokenHash: hashToken(token) });
+    row = await create(hashToken(token));
     if (!row) throw fail("MPESA_BILL_NOT_FOUND");
   } catch (err) {
-    if (err.code === "23505" && /one_active_per_bill/.test(err.constraint || err.message)) {
+    if (err.code === "23505" && /one_active_per_(bill|batch)/.test(err.constraint || err.message)) {
       throw fail("MPESA_STK_ALREADY_ACTIVE");
     }
     throw err;
@@ -269,13 +346,85 @@ exports.initiate = async (input, context) => {
       action: "STK_PUSH_SENT",
       performed_by: context.userId,
       correlation_id: context.correlationId,
-      metadata: { bill_id: billId, amount, account_ref: row.account_ref },
+      metadata: { ...audit, account_ref: row.account_ref },
     });
   } catch (err) {
     logger.error("[KCB STK] Audit log failed", { id: row.id, error: err.message });
   }
 
   return toDto(await repo.getRequest(row.id), context);
+}
+
+/* ======================================================
+   BATCHES
+   ====================================================== */
+
+/** The batch's bills that can still take money. */
+const batchOpenBills = (batch) =>
+  (batch.bills || []).filter((b) => ["open", "awaiting_confirmation"].includes(b.status) && Number(b.payable) > 0);
+
+function batchDto(batch, prompts, context) {
+  const open = batchOpenBills(batch);
+  return {
+    id: batch.id,
+    reference: batch.reference,
+    customerName: batch.customer_name,
+    total: Number(batch.total),
+    payable: Math.round(open.reduce((t, b) => t + Number(b.payable), 0) * 100) / 100,
+    createdAt: batch.created_at,
+    bills: (batch.bills || []).map((b) => ({
+      billId: b.bill_id,
+      invoiceNumber: b.invoice_number,
+      customerName: b.customer_name,
+      status: b.status,
+      amountAtStart: Number(b.amount),
+      payable: Number(b.payable),
+    })),
+    prompts: (prompts || []).map((r) => toDto(r, context)),
+  };
+}
+
+/**
+ * POST /mpesa/stk/batches { billIds } → a batch with its temporary reference.
+ * The same bills opened again within BATCH_REUSE_HOURS, with no paid prompt
+ * yet, get the same batch (and reference) back.
+ */
+exports.createBatch = async (input, context) => {
+  const ids = [...new Set((Array.isArray(input?.billIds) ? input.billIds : []).filter((id) => UUID_RE.test(id || "")))];
+  if (ids.length < 2) throw fail("MPESA_STK_BATCH_INVALID", "choose at least two bills");
+  if (ids.length > MAX_BATCH_BILLS) throw fail("MPESA_STK_BATCH_INVALID", `at most ${MAX_BATCH_BILLS} bills at once`);
+
+  let batch = await repo.findReusableBatch(ids, BATCH_REUSE_HOURS);
+  let created = false;
+  if (!batch) {
+    batch = await repo.createBatch({ billIds: ids, userId: context.userId });
+    if (!batch) throw fail("MPESA_STK_BATCH_INVALID", "fewer than two of these bills still have a balance");
+    created = true;
+  }
+
+  if (created) {
+    try {
+      await auditRepo.log({
+        entity: "mpesa_stk_batches",
+        entity_id: batch.id,
+        action: "STK_BATCH_CREATED",
+        performed_by: context.userId,
+        correlation_id: context.correlationId,
+        metadata: { reference: batch.reference, bill_ids: batch.bills.map((b) => b.bill_id), total: batch.total },
+      });
+    } catch (err) {
+      logger.error("[KCB STK] Audit log failed", { batch: batch.id, error: err.message });
+    }
+  }
+  return batchDto(batch, await repo.listForBatch(batch.id), context);
+};
+
+/** GET /mpesa/stk/batches/:id */
+exports.getBatch = async (id, context) => {
+  if (!UUID_RE.test(id || "")) throw fail("MPESA_STK_BATCH_NOT_FOUND");
+  const batch = await repo.getBatch(id);
+  if (!batch) throw fail("MPESA_STK_BATCH_NOT_FOUND");
+  return batchDto(batch, await repo.listForBatch(id), context);
 };
 
 exports.getRequest = async (id, context) => {
@@ -285,7 +434,12 @@ exports.getRequest = async (id, context) => {
   return toDto(row, context);
 };
 
-exports.listForBill = async (billId, context) => {
+/** GET /mpesa/stk?billId= | ?batchId= → latest prompts, newest first. */
+exports.listForBill = async (billId, context, batchId = null) => {
+  if (batchId) {
+    if (!UUID_RE.test(batchId)) throw fail("MPESA_STK_BATCH_NOT_FOUND");
+    return (await repo.listForBatch(batchId)).map((r) => toDto(r, context));
+  }
   if (!UUID_RE.test(billId || "")) throw fail("MPESA_BILL_NOT_FOUND");
   const rows = await repo.listForBill(billId);
   return rows.map((r) => toDto(r, context));
@@ -384,4 +538,5 @@ exports._internal = {
   toDto,
   PROMPT_TIMEOUT_SECONDS,
   RESEND_COOLDOWN_SECONDS,
+  batchOpenBills,
 };

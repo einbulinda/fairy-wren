@@ -13,6 +13,13 @@ jest.mock("../stk.repository", () => ({
   applyCallback: jest.fn(),
   linkIpn: jest.fn(),
   expireStale: jest.fn(),
+  getBatch: jest.fn(),
+  findReusableBatch: jest.fn(),
+  createBatch: jest.fn(),
+  getBatchPromptState: jest.fn(),
+  findActivePromptForBills: jest.fn(),
+  createBatchRequest: jest.fn(),
+  listForBatch: jest.fn(),
 }));
 jest.mock("../mpesa.repository", () => ({ getPayableBill: jest.fn() }));
 jest.mock("../../integrations/buni.client", () => {
@@ -70,6 +77,8 @@ beforeEach(() => {
   repo.getBillPromptState.mockResolvedValue({ seconds_since_last: null, active: false });
   repo.createRequest.mockResolvedValue({ id: REQ, account_ref: "FWZ1SW" });
   repo.getRequest.mockResolvedValue(requestRow());
+  repo.findActivePromptForBills.mockResolvedValue(null);
+  repo.listForBatch.mockResolvedValue([]);
   buni.stkPush.mockResolvedValue({ merchantRequestId: "m-1", checkoutRequestId: "ws_CO_1", statusMessage: "ok" });
 });
 
@@ -345,5 +354,96 @@ describe("POST /kcb/stk/:token", () => {
     repo.applyCallback.mockRejectedValue(new Error("connection refused"));
     const res = await request(app).post(`/kcb/stk/${TOKEN}`).send(success);
     expect(res.status).toBe(500);
+  });
+});
+
+/* ======================================================
+   BATCHES
+   ====================================================== */
+
+describe("batch prompts", () => {
+  const BATCH = "44444444-4444-4444-8444-444444444444";
+  const BILL2 = "55555555-5555-4555-8555-555555555555";
+  const batchRow = (over = {}) => ({
+    id: BATCH,
+    reference: "FB7K2Q",
+    customer_name: "Steve",
+    total: "2500.00",
+    created_at: new Date(),
+    bills: [
+      { bill_id: BILL, position: 1, amount: "1000.00", invoice_number: "FWAAAA", status: "open", payable: "1000.00" },
+      { bill_id: BILL2, position: 2, amount: "1500.50", invoice_number: "FWBBBB", status: "open", payable: "1500.50" },
+    ],
+    ...over,
+  });
+
+  beforeEach(() => {
+    repo.getBatch.mockResolvedValue(batchRow());
+    repo.getBatchPromptState.mockResolvedValue({ seconds_since_last: null, active: false });
+    repo.createBatchRequest.mockResolvedValue({ id: REQ, account_ref: "FB7K2Q" });
+    repo.getRequest.mockResolvedValue(requestRow({ bill_id: null, batch_id: BATCH, batch_reference: "FB7K2Q", account_ref: "FB7K2Q" }));
+  });
+
+  const sendBatch = (over = {}) => service.initiate({ batchId: BATCH, phone: "0712345678", amount: 2500, ...over }, ctx);
+
+  it("creates a batch with its own reference, or reuses one for the same bills", async () => {
+    repo.findReusableBatch.mockResolvedValueOnce(null);
+    repo.createBatch.mockResolvedValueOnce(batchRow());
+    const dto = await service.createBatch({ billIds: [BILL, BILL2, BILL] }, ctx);
+    expect(repo.createBatch).toHaveBeenCalledWith({ billIds: [BILL, BILL2], userId: USER });
+    expect(dto).toMatchObject({ id: BATCH, reference: "FB7K2Q", payable: 2500.5, bills: [{ billId: BILL }, { billId: BILL2 }] });
+
+    repo.findReusableBatch.mockResolvedValueOnce(batchRow());
+    await service.createBatch({ billIds: [BILL2, BILL] }, ctx);
+    expect(repo.createBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("needs at least two bills", async () => {
+    await expect(service.createBatch({ billIds: [BILL] }, ctx)).rejects.toThrow("MPESA_STK_BATCH_INVALID");
+    repo.findReusableBatch.mockResolvedValueOnce(null);
+    repo.createBatch.mockResolvedValueOnce(null); // fewer than two still owe
+    await expect(service.createBatch({ billIds: [BILL, BILL2] }, ctx)).rejects.toThrow("MPESA_STK_BATCH_INVALID");
+  });
+
+  it("sends one prompt under the batch reference", async () => {
+    const dto = await sendBatch();
+    expect(repo.createBatchRequest).toHaveBeenCalledWith(expect.objectContaining({ batchId: BATCH, amount: 2500 }));
+    expect(repo.createRequest).not.toHaveBeenCalled();
+    expect(buni.stkPush.mock.calls[0][0]).toMatchObject({ invoiceNumber: "5123456-FB7K2Q", amount: 2500 });
+    expect(dto).toMatchObject({ batchId: BATCH, batchReference: "FB7K2Q", accountRef: "FB7K2Q" });
+  });
+
+  it("asks at most what the open bills can take (whole shillings)", async () => {
+    await expect(sendBatch({ amount: 2501 })).rejects.toThrow("MPESA_EXCEEDS_BILL_BALANCE");
+    repo.getBatch.mockResolvedValue(
+      batchRow({ bills: batchRow().bills.map((b, i) => (i === 0 ? { ...b, status: "closed", payable: "0" } : b)) }),
+    );
+    await expect(sendBatch({ amount: 1501 })).rejects.toThrow("MPESA_EXCEEDS_BILL_BALANCE");
+    await expect(sendBatch({ amount: 1500 })).resolves.toBeTruthy();
+  });
+
+  it("refuses while a prompt for one of its bills is waiting", async () => {
+    repo.findActivePromptForBills.mockResolvedValue({ id: "x", account_ref: "FWAAAA", bill_id: BILL, batch_id: null });
+    await expect(sendBatch()).rejects.toThrow("MPESA_STK_ALREADY_ACTIVE");
+    expect(repo.findActivePromptForBills).toHaveBeenCalledWith([BILL, BILL2], BATCH);
+  });
+
+  it("refuses a bill prompt while a batch prompt for it is waiting", async () => {
+    repo.findActivePromptForBills.mockResolvedValue({ id: "x", account_ref: "FB7K2Q", bill_id: null, batch_id: BATCH });
+    await expect(service.initiate({ billId: BILL, phone: "0712345678", amount: 500 }, ctx)).rejects.toThrow(
+      "MPESA_STK_ALREADY_ACTIVE",
+    );
+  });
+
+  it("maps a race on the one-active-per-batch index", async () => {
+    repo.createBatchRequest.mockRejectedValue(
+      Object.assign(new Error("dup"), { code: "23505", constraint: "uq_mpesa_stk_one_active_per_batch" }),
+    );
+    await expect(sendBatch()).rejects.toThrow("MPESA_STK_ALREADY_ACTIVE");
+  });
+
+  it("refuses a batch whose bills are all settled", async () => {
+    repo.getBatch.mockResolvedValue(batchRow({ bills: batchRow().bills.map((b) => ({ ...b, payable: "0" })) }));
+    await expect(sendBatch()).rejects.toThrow("MPESA_BILL_NOT_PAYABLE");
   });
 });

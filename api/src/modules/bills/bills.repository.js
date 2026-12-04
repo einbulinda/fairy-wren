@@ -330,6 +330,7 @@ exports.listOpenBillsWithTotals = async () => {
         SELECT r.status, r.created_at
         FROM mpesa_stk_requests r
         WHERE r.bill_id = b.id
+           OR r.batch_id IN (SELECT bb.batch_id FROM mpesa_stk_batch_bills bb WHERE bb.bill_id = b.id)
         ORDER BY r.created_at DESC
         LIMIT 1
      ) stk ON true
