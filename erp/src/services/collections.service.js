@@ -44,3 +44,41 @@ export const restoreCreditLimit = async ({ id, ...body }) => {
   const { data } = await api.post(`/collections/users/${id}/restore-limit`, body);
   return data.data;
 };
+
+/* ── Staff debts, bad debts, reports (Owners) ── */
+
+/** GET /collections/debts → { today, totals, departed, staff } */
+export const fetchDebts = async () => {
+  const { data } = await api.get("/collections/debts");
+  return data.data;
+};
+
+/** GET /collections/debts/departed → { owed, bills, staff } */
+export const fetchDepartedDebts = async () => {
+  const { data } = await api.get("/collections/debts/departed");
+  return data.data;
+};
+
+/** POST /collections/bills/:id/write-off { reason } */
+export const writeOffBill = async ({ billId, reason }) => {
+  const { data } = await api.post(`/collections/bills/${billId}/write-off`, { reason });
+  return data.data;
+};
+
+/** GET /collections/write-offs?from&to → { from, to, total, items } */
+export const fetchWriteOffs = async (range = {}) => {
+  const { data } = await api.get("/collections/write-offs", { params: range });
+  return data.data;
+};
+
+/** GET /collections/reports/promises?from&to → { from, to, today, totals, staff } */
+export const fetchPromiseReport = async (range = {}) => {
+  const { data } = await api.get("/collections/reports/promises", { params: range });
+  return data.data;
+};
+
+/** GET /collections/reports/checkpoints?from&to → { from, to, items } */
+export const fetchCheckpointLog = async (range = {}) => {
+  const { data } = await api.get("/collections/reports/checkpoints", { params: range });
+  return data.data;
+};

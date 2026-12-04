@@ -22,6 +22,7 @@ import {
   UserCircle,
   MailOpen,
   ClipboardCheck,
+  Wallet,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { usePendingApprovalCount } from "@/hooks/useCollectionApprovals";
@@ -35,6 +36,8 @@ const navSections = [
       { to: "/", icon: BarChart3, label: "Dashboard" },
       // Owners decide bill transfers (and later collection plans)
       { to: "/approvals", icon: ClipboardCheck, label: "Approvals", ownerOnly: true },
+      // Open debt by staff member, bad debts, collection reports
+      { to: "/debts", icon: Wallet, label: "Staff Debts", ownerOnly: true },
     ],
   },
   {

@@ -113,6 +113,8 @@ const AllBillsView = ({ bills }) => {
         return "Open";
       case "void":
         return "Void";
+      case "written_off":
+        return "Written off";
       default:
         return status;
     }

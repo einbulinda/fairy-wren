@@ -21,7 +21,7 @@ exports.listAccounts = async (filters = {}) => {
       COUNT(b.id) FILTER (WHERE b.status IN ('open','awaiting_confirmation'))::int AS open_bills,
       COALESCE(SUM(bt.total)      FILTER (WHERE b.status <> 'void'), 0) AS total_billed,
       COALESCE(SUM(bt.amount_paid) FILTER (WHERE b.status <> 'void'), 0) AS total_paid,
-      COALESCE(SUM(bt.balance_due) FILTER (WHERE b.status <> 'void'), 0) AS balance_due,
+      COALESCE(SUM(bt.balance_due) FILTER (WHERE b.status NOT IN ('void', 'written_off')), 0) AS balance_due,
       MAX(b.created_at) FILTER (WHERE b.status <> 'void')              AS last_visit
     FROM customers c
     LEFT JOIN bills b ON b.customer_id = c.id
@@ -41,7 +41,7 @@ exports.findAccountById = async (id) => {
        COUNT(b.id) FILTER (WHERE b.status <> 'void')::int             AS total_bills,
        COALESCE(SUM(bt.total)       FILTER (WHERE b.status <> 'void'), 0) AS total_billed,
        COALESCE(SUM(bt.amount_paid) FILTER (WHERE b.status <> 'void'), 0) AS total_paid,
-       COALESCE(SUM(bt.balance_due) FILTER (WHERE b.status <> 'void'), 0) AS balance_due
+       COALESCE(SUM(bt.balance_due) FILTER (WHERE b.status NOT IN ('void', 'written_off')), 0) AS balance_due
      FROM customers c
      LEFT JOIN bills b ON b.customer_id = c.id
      LEFT JOIN bill_totals bt ON bt.bill_id = b.id
@@ -154,7 +154,7 @@ exports.listUnlinkedNames = async (filters = {}) => {
       b.customer_name                                       AS name,
       COUNT(b.id)::int                                      AS bill_count,
       COALESCE(SUM(bt.total), 0)                            AS total_billed,
-      COALESCE(SUM(bt.balance_due), 0)                      AS balance_due,
+      COALESCE(SUM(bt.balance_due) FILTER (WHERE b.status <> 'written_off'), 0) AS balance_due,
       MIN(b.created_at)                                     AS first_visit,
       MAX(b.created_at)                                     AS last_visit
     FROM bills b

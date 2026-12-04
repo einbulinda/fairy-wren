@@ -381,3 +381,108 @@ exports.decideRecovery = async ({ id, from, to, ownerId, note, payrollPeriod }) 
   );
   return rows[0] || null;
 };
+
+/* ── Stage 6: debts, write-offs, reports ─────────────────────────────────── */
+
+/** Every bill still owed (open or awaiting confirmation), with its owner. */
+exports.listOwedBills = async () => {
+  const { rows } = await pool.query(
+    `SELECT b.id, b.invoice_number, b.customer_name, b.status, b.created_at,
+            business_date(b.created_at)::text AS business_date,
+            bill_collection_base_due(b.created_at)::text AS base_due,
+            b.collection_extended_until::text AS extended_until,
+            bt.total, bt.amount_paid, bt.pending_amount, bt.balance_due, bt.payable_amount,
+            b.owner_id, u.name AS owner_name, u.role AS owner_role, u.active AS owner_active,
+            u.credit_limit, u.credit_limit_revoked_at IS NOT NULL AS owner_revoked,
+            (SELECT r.status FROM staff_debt_recoveries r
+              WHERE r.bill_id = b.id AND r.status IN ('proposed', 'confirmed', 'deducted')
+              LIMIT 1) AS recovery_status
+     FROM bills b
+     JOIN bill_totals bt ON bt.bill_id = b.id
+     LEFT JOIN profiles u ON u.id = b.owner_id
+     WHERE b.status IN ('open', 'awaiting_confirmation')
+       AND bt.balance_due >= 1
+     ORDER BY b.created_at`,
+  );
+  return rows;
+};
+
+/** Dr 7209 / Cr 1201 and status written_off (see write_off_bad_debt). */
+exports.writeOffBill = async ({ billId, by, reason }) => {
+  const { rows } = await pool.query("SELECT write_off_bad_debt($1, $2, $3) AS r", [billId, by, reason]);
+  return rows[0].r;
+};
+
+exports.listWriteOffs = async ({ from, to, limit }) => {
+  const { rows } = await pool.query(
+    `SELECT w.id, w.amount, w.reason, w.created_at, w.journal_entry_id,
+            business_date(w.created_at)::text AS business_date,
+            b.id AS bill_id, b.invoice_number, b.customer_name,
+            business_date(b.created_at)::text AS opened,
+            CASE WHEN o.id IS NULL THEN NULL
+                 ELSE json_build_object('id', o.id, 'name', o.name, 'role', o.role, 'active', o.active) END AS owner,
+            json_build_object('id', a.id, 'name', a.name) AS written_off_by
+     FROM bad_debt_write_offs w
+     JOIN bills b ON b.id = w.bill_id
+     LEFT JOIN profiles o ON o.id = w.owner_id
+     JOIN profiles a ON a.id = w.written_off_by
+     WHERE business_date(w.created_at) BETWEEN $1::date AND $2::date
+     ORDER BY w.created_at DESC
+     LIMIT $3`,
+    [from, to, limit],
+  );
+  return rows;
+};
+
+/**
+ * Promises (approved plans and extensions) falling due between from and to,
+ * one per bill and promised date (a bill is re-planned at every checkpoint
+ * while it stays open), with how and when the bill was settled.
+ */
+exports.listPromises = async ({ from, to }) => {
+  const { rows } = await pool.query(
+    `WITH promises AS (
+       SELECT DISTINCT ON (p.bill_id, p.promised_date)
+              p.bill_id, p.owner_id, p.kind, p.promised_date, p.outstanding, p.created_at
+       FROM collection_plans p
+       WHERE p.status IN ('auto_approved', 'approved')
+         AND p.kind IN ('plan', 'extension')
+         AND p.promised_date BETWEEN $1::date AND $2::date
+       ORDER BY p.bill_id, p.promised_date, p.created_at
+     )
+     SELECT pr.bill_id, pr.owner_id, pr.kind, pr.promised_date::text AS promised_date, pr.outstanding,
+            business_date(pr.created_at)::text AS promised_on,
+            u.name AS owner_name, u.role AS owner_role, u.active AS owner_active,
+            b.invoice_number, b.customer_name, b.status AS bill_status, bt.balance_due,
+            (SELECT max(business_date(pay.created_at)) FROM payments pay
+              WHERE pay.bill_id = b.id AND pay.status = 'confirmed')::text AS last_paid_on
+     FROM promises pr
+     JOIN bills b        ON b.id = pr.bill_id
+     JOIN bill_totals bt ON bt.bill_id = b.id
+     JOIN profiles u     ON u.id = pr.owner_id
+     ORDER BY pr.promised_date, u.name`,
+    [from, to],
+  );
+  return rows;
+};
+
+/** Each day's checkpoints: who submitted what, when, and who decided. */
+exports.listCheckpointLog = async ({ from, to, limit }) => {
+  const { rows } = await pool.query(
+    `SELECT c.id, c.business_date::text AS business_date, c.status, c.total_outstanding, c.credit_limit,
+            c.over_limit, c.has_extension, c.has_lapsed, c.mode, c.submitted_at, c.decided_at, c.decision_note,
+            json_build_object('id', u.id, 'name', u.name, 'role', u.role) AS "user",
+            CASE WHEN d.id IS NULL THEN NULL ELSE json_build_object('id', d.id, 'name', d.name) END AS decided_by,
+            (SELECT count(*)::int FROM collection_plans p WHERE p.checkpoint_id = c.id) AS plans,
+            (SELECT count(*)::int FROM collection_plans p WHERE p.checkpoint_id = c.id AND p.kind = 'extension') AS extensions,
+            (SELECT count(*)::int FROM collection_plans p WHERE p.checkpoint_id = c.id AND p.kind = 'lapsed') AS lapsed
+     FROM collection_checkpoints c
+     JOIN profiles u ON u.id = c.user_id
+     LEFT JOIN profiles d ON d.id = c.decided_by
+     WHERE c.business_date BETWEEN $1::date AND $2::date
+     ORDER BY c.business_date DESC, c.submitted_at DESC
+     LIMIT $3`,
+    [from, to, limit],
+  );
+  return rows;
+};

@@ -9,6 +9,7 @@ import SalesTrendChart from "@/components/dashboard/SalesTrendChart";
 import OutstandingBillsTable from "@/components/dashboard/OutstandingBillsTable";
 import TopSellingProducts from "@/components/dashboard/TopSellingProducts";
 import CategorySalesTable from "@/components/dashboard/CategorySalesTable";
+import DepartedStaffDebtCard from "@/components/dashboard/DepartedStaffDebtCard";
 
 import toast from "react-hot-toast";
 import {
@@ -172,6 +173,8 @@ const DashboardPage = () => {
           </Link>
         </div>
       )}
+
+      <DepartedStaffDebtCard />
 
       {/* Critical Alerts - Always visible */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -600,6 +603,7 @@ const DashboardPage = () => {
   // ===== COLLECTIONS TAB =====
   const renderCollectionsTab = () => (
     <div className="space-y-4">
+      <DepartedStaffDebtCard />
       {/* Date range picker */}
       <div className="p-3 bg-surface-800/50 border border-surface-700 rounded-xl space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-end sm:gap-3">
         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-end sm:gap-3">

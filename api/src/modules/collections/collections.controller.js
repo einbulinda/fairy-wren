@@ -1,4 +1,5 @@
 const service = require("./collections.service");
+const debts = require("./collections.debts.service");
 const { buildContext, respond } = require("../../utils/common");
 
 exports.getStatus = async (req, res, next) => {
@@ -59,3 +60,20 @@ exports.countRecoveries = run((req) => service.countRecoveriesToConfirm(buildCon
 exports.decideRecovery = run((req) =>
   service.decideRecovery(req.params.id, req.params.action, req.body, buildContext(req)),
 );
+
+/* ── Stage 6: debts, bad debts, reports ── */
+const fresh = (fn) => async (req, res, next) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    respond(res, 200, await fn(req, buildContext(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getDebts = fresh((req, ctx) => debts.getDebts(ctx));
+exports.getDepartedSummary = fresh((req, ctx) => debts.getDepartedSummary(ctx));
+exports.listWriteOffs = fresh((req, ctx) => debts.listWriteOffs(req.query, ctx));
+exports.getPromiseReport = fresh((req, ctx) => debts.getPromiseReport(req.query, ctx));
+exports.getCheckpointLog = fresh((req, ctx) => debts.getCheckpointLog(req.query, ctx));
+exports.writeOff = fresh((req, ctx) => debts.writeOff(req.params.id, req.body, ctx));

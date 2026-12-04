@@ -11,6 +11,7 @@ import FinancialReportsPage from "@/pages/FinancialReportsPage";
 import AccountingHubPage from "@/pages/AccountingHubPage";
 import MpesaPage from "@/pages/MpesaPage";
 import ApprovalsPage from "@/pages/ApprovalsPage";
+import StaffDebtsPage from "@/pages/StaffDebtsPage";
 import SystemLogsPage from "@/pages/SystemLogsPage";
 import SupplierDetailPage from "@/pages/SupplierDetailPage";
 import InventoryPage from "@/pages/InventoryPage";
@@ -70,6 +71,7 @@ const AuthenticatedRoutes = () => {
         <Route path="accounting" element={<AccountingHubPage />} />
         <Route path="mpesa" element={<MpesaPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
+        <Route path="debts" element={<StaffDebtsPage />} />
         <Route path="bank-reconciliation/:id" element={<BankReconciliationDetailPage />} />
         <Route path="cheques" element={<ChequeWritingPage />} />
         <Route path="cheques/:id" element={<ChequeDetailPage />} />
