@@ -106,10 +106,13 @@ exports.completeSession = async (stockTakeId, context) => {
         submittedBy: context.userId,
         timestamp: new Date().toISOString(),
       },
-      { permissions: ["approve_stock_take"] }
+      { permissions: ["approve_stock_take"] },
     );
   } catch (err) {
-    console.error("[StockTakeService] Failed to broadcast stocktake:awaiting_approval:", err.message);
+    console.error(
+      "[StockTakeService] Failed to broadcast stocktake:awaiting_approval:",
+      err.message,
+    );
   }
 
   return data;
@@ -151,7 +154,10 @@ exports.approve = async (stockTakeId, { notes } = {}, context) => {
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
-    console.error("[StockTakeService] Failed to broadcast stocktake:approved:", err.message);
+    console.error(
+      "[StockTakeService] Failed to broadcast stocktake:approved:",
+      err.message,
+    );
   }
 
   return data;
@@ -193,7 +199,10 @@ exports.reject = async (stockTakeId, { reason } = {}, context) => {
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
-    console.error("[StockTakeService] Failed to broadcast stocktake:rejected:", err.message);
+    console.error(
+      "[StockTakeService] Failed to broadcast stocktake:rejected:",
+      err.message,
+    );
   }
 
   return data;
@@ -231,7 +240,6 @@ exports.getStockTakeDetail = async (id) => {
   const { data, error } = await stockTakeReadRepo.getStockTakeById(id);
 
   if (error) {
-    console.log("Error stock take", error);
     throw new Error("FAILED_TO_FETCH_STOCK_TAKE_DETAIL");
   }
 
@@ -239,7 +247,8 @@ exports.getStockTakeDetail = async (id) => {
 };
 
 exports.getAdjustmentInsights = async (filters) => {
-  const { data, error } = await stockTakeReadRepo.getAdjustmentInsights(filters);
+  const { data, error } =
+    await stockTakeReadRepo.getAdjustmentInsights(filters);
   if (error) throw new Error("FAILED_TO_FETCH_ADJUSTMENT_INSIGHTS");
   return data || [];
 };

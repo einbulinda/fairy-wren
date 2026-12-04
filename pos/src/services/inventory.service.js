@@ -37,9 +37,9 @@ export const inventoryService = {
       .post("/inventory/stock-take-sessions", payload)
       .then((res) => res.data.data),
 
-  recordStockTakeItem: (id, payload) =>
+  recordStockTakeItem: (sessionId, payload) =>
     api
-      .post(`/inventory/stock-take-sessions/${id}/items`, payload)
+      .post(`/inventory/stock-take-sessions/${sessionId}/items`, payload)
       .then((res) => res.data.data),
 
   completeStockTake: (currentSessionId) =>

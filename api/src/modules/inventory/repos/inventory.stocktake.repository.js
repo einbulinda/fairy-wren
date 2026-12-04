@@ -33,6 +33,7 @@ exports.recordItem = async (payload) => {
     );
     return { data: rows[0] || null, error: null };
   } catch (error) {
+    console.error("Error recording stock take item", error);
     return { data: null, error };
   }
 };

@@ -32,17 +32,29 @@ const PUBLIC_KEY = path.join(KEY_DIR, "dev_kcb_public.pem");
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
-  return i > -1 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback;
+  return i > -1 && process.argv[i + 1] !== undefined
+    ? process.argv[i + 1]
+    : fallback;
 }
 const flag = (name) => process.argv.includes(`--${name}`);
 
 function genKeys() {
   fs.mkdirSync(KEY_DIR, { recursive: true });
-  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
-  fs.writeFileSync(PRIVATE_KEY, privateKey.export({ type: "pkcs8", format: "pem" }));
-  fs.writeFileSync(PUBLIC_KEY, publicKey.export({ type: "spki", format: "pem" }));
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+  fs.writeFileSync(
+    PRIVATE_KEY,
+    privateKey.export({ type: "pkcs8", format: "pem" }),
+  );
+  fs.writeFileSync(
+    PUBLIC_KEY,
+    publicKey.export({ type: "spki", format: "pem" }),
+  );
   console.log(`Wrote ${PRIVATE_KEY}\nWrote ${PUBLIC_KEY}`);
-  console.log("Set in api/.env:  KCB_IPN_PUBLIC_KEY_PATH=./keys/dev_kcb_public.pem");
+  console.log(
+    "Set in api/.env:  KCB_IPN_PUBLIC_KEY_PATH=./keys/dev_kcb_public.pem",
+  );
 }
 
 function eatTimestamp(d = new Date()) {
@@ -57,7 +69,10 @@ async function send() {
   }
 
   const url = arg("url", "http://localhost:8000/integrations/kcb/ipn/till");
-  const [firstName = "", middleName = "", ...rest] = arg("name", "TEST CUSTOMER").split(/\s+/);
+  const [firstName = "", middleName = "", ...rest] = arg(
+    "name",
+    "Agutu Test",
+  ).split(/\s+/);
   const txnId = arg("txn", `FT${Date.now().toString(36).toUpperCase()}`);
 
   const payload = {
@@ -68,13 +83,16 @@ async function send() {
       timeStamp: eatTimestamp(),
     },
     requestPayload: {
-      primaryData: { businessKey: "000000", businessKeyType: "notifyBiller" },
+      primaryData: {
+        businessKey: "8040662",
+        businessKeyType: "notifyBiller",
+      },
       additionalData: {
         notificationData: {
-          businessKey: arg("ref", ""),
+          businessKey: arg("ref", "FW7HP6"),
           businessKeyType: "BillReferenceNumber",
-          debitMSISDN: arg("phone", "254711000000"),
-          transactionAmt: String(arg("amount", "1000")),
+          debitMSISDN: arg("phone", "254702688827"),
+          transactionAmt: String(arg("amount", "350")),
           transactionDate: new Date().toString(),
           transactionID: txnId,
           firstName,
@@ -93,7 +111,9 @@ async function send() {
   const key = flag("bad-signature")
     ? crypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
     : fs.readFileSync(PRIVATE_KEY, "utf8");
-  const signature = crypto.sign("sha256", Buffer.from(body), key).toString("base64");
+  const signature = crypto
+    .sign("sha256", Buffer.from(body), key)
+    .toString("base64");
 
   const res = await fetch(url, {
     method: "POST",
@@ -101,13 +121,16 @@ async function send() {
     body,
   });
 
-  console.log(`→ ${txnId}  KES ${payload.requestPayload.additionalData.notificationData.transactionAmt}`);
+  console.log(
+    `→ ${txnId}  KES ${payload.requestPayload.additionalData.notificationData.transactionAmt}`,
+  );
   console.log(`← HTTP ${res.status}`);
   console.log(JSON.stringify(await res.json().catch(() => null), null, 2));
 }
 
 if (flag("gen-keys")) genKeys();
-else send().catch((err) => {
-  console.error(err.message);
-  process.exit(1);
-});
+else
+  send().catch((err) => {
+    console.error(err.message);
+    process.exit(1);
+  });

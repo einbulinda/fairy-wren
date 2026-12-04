@@ -50,7 +50,9 @@ export const useReceiveInventory = () => {
     mutationFn: createInventoryReceipt,
     onSuccess: (data) => {
       if (data?.approval_status === "pending") {
-        toast.success("Receipt submitted — pending approval before stock is updated");
+        toast.success(
+          "Receipt submitted — pending approval before stock is updated",
+        );
         queryClient.invalidateQueries({ queryKey: ["pending-receipts"] });
       } else {
         queryClient.invalidateQueries({ queryKey: ["stock-items"] });
@@ -369,7 +371,9 @@ export const useRefreshReorderLevels = () => {
       toast.success(`Reorder levels recalculated for ${data} products`);
     },
     onError: (err) => {
-      toast.error(err.response?.data?.message || "Failed to refresh reorder levels");
+      toast.error(
+        err.response?.data?.message || "Failed to refresh reorder levels",
+      );
     },
   });
 };

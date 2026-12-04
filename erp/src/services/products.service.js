@@ -48,7 +48,11 @@ export const fetchProductStatement = async (id, params = {}) => {
 export const uploadProductImage = async (productId, file) => {
   const fd = new FormData();
   fd.append("image", file);
-  const { data } = await api.post(`/products/${productId}/image`, fd);
+  // multipart header required: with the client's default JSON header axios
+  // would serialise the FormData to JSON and drop the file.
+  const { data } = await api.post(`/products/${productId}/image`, fd, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
   return data.data ?? data;
 };
 
