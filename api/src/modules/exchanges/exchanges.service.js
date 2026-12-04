@@ -1,5 +1,6 @@
 const repo = require("./exchanges.repository");
 const auditRepo = require("../audit/audit.repository");
+const approvals = require("../../websocket/approvals.notify");
 
 exports.listPartners = async (query = {}) => {
   return repo.listPartners(query);
@@ -64,6 +65,10 @@ exports.createExchange = async (payload, context) => {
     },
   });
 
+  if (approvalStatus === "pending") {
+    approvals.approvalPending("exchange", data, payload.direction);
+  }
+
   return { id: data, approval_status: approvalStatus };
 };
 
@@ -89,6 +94,7 @@ exports.approveExchange = async (id, context) => {
     performed_by: context.userId,
     correlation_id: context.correlationId,
   });
+  approvals.approvalDecided("exchange", id, "approved");
 
   return { id };
 };
@@ -104,6 +110,7 @@ exports.rejectExchange = async (id, payload, context) => {
     correlation_id: context.correlationId,
     metadata: { reason: payload.reason },
   });
+  approvals.approvalDecided("exchange", id, "rejected");
 
   return { id };
 };

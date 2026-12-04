@@ -21,7 +21,10 @@ export const useCollectionApprovals = (status = "pending") =>
     staleTime: 15 * 1000,
   });
 
-/** Waiting checkpoints + bill transfers + recoveries to confirm (sidebar badge). Owners only. */
+/**
+ * Waiting checkpoints, bill transfers and recoveries to confirm, per Approvals tab
+ * (see useApprovalCounts). Owners only.
+ */
 export const usePendingApprovalCount = (enabled) =>
   useQuery({
     queryKey: ["approvals-pending-count"],
@@ -31,7 +34,11 @@ export const usePendingApprovalCount = (enabled) =>
         fetchBillTransfers("pending"),
         fetchRecoveriesCount(),
       ]);
-      return (cp?.pending || 0) + (transfers?.length || 0) + (rec?.proposed || 0);
+      return {
+        collections: cp?.pending || 0,
+        transfers: transfers?.length || 0,
+        recoveries: rec?.proposed || 0,
+      };
     },
     enabled,
     refetchInterval: 60 * 1000,

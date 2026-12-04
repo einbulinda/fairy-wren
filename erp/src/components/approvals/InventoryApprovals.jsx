@@ -1,3 +1,7 @@
+/**
+ * Inventory approvals shown on the Approvals page (sidebar → Main):
+ * stock takes, goods receipts and product exchanges. Owners and Directors.
+ */
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -8,12 +12,9 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
-  PackagePlus,
-  ArrowLeftRight,
 } from "lucide-react";
 import {
-  useStockTakeReports,
+  usePendingStockTakes,
   useApproveStockTake,
   useRejectStockTake,
   usePendingReceipts,
@@ -25,7 +26,7 @@ import {
   useApproveExchange,
   useRejectExchange,
 } from "@/hooks/useExchanges";
-import { PAGE_SIZE } from "./inventoryUtils";
+import { PAGE_SIZE } from "@/components/inventory/inventoryUtils";
 
 const StatusBadge = ({ status }) => {
   const map = {
@@ -47,20 +48,15 @@ const SortIcon = ({ col, sortCol, sortDir }) => {
 };
 
 /* ── Stock-take approvals section ── */
-const StockTakeApprovals = () => {
+export const StockTakeApprovals = () => {
   const navigate = useNavigate();
-  const { data: all = [], isLoading, refetch } = useStockTakeReports();
+  const { data: pending = [], isLoading, refetch } = usePendingStockTakes();
   const approveMutation = useApproveStockTake();
   const rejectMutation = useRejectStockTake();
 
   const [sortCol, setSortCol] = useState("created_at");
   const [sortDir, setSortDir] = useState("desc");
   const [page, setPage] = useState(1);
-
-  const pending = useMemo(
-    () => (all || []).filter((r) => r.approval_status === "under_review"),
-    [all],
-  );
 
   const handleSort = (col) => {
     if (sortCol === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -245,7 +241,7 @@ const StockTakeApprovals = () => {
 };
 
 /* ── Pending goods receipts section ── */
-const ReceiptApprovals = () => {
+export const ReceiptApprovals = () => {
   const { data: receipts = [], isLoading } = usePendingReceipts();
   const approveMutation = useApproveReceipt();
   const rejectMutation = useRejectReceipt();
@@ -348,7 +344,7 @@ const ReceiptApprovals = () => {
 };
 
 /* ── Pending exchanges section ── */
-const ExchangeApprovals = () => {
+export const ExchangeApprovals = () => {
   const { data: exchanges = [], isLoading } = usePendingExchanges();
   const approveMutation = useApproveExchange();
   const rejectMutation = useRejectExchange();
@@ -445,68 +441,3 @@ const ExchangeApprovals = () => {
     </div>
   );
 };
-
-/* ── Main ApprovalsTab with sub-nav ── */
-const ApprovalsTab = () => {
-  const [section, setSection] = useState("stock-take");
-  const { data: pendingReceipts = [] } = usePendingReceipts();
-  const { data: pendingExchanges = [] } = usePendingExchanges();
-
-  return (
-    <div className="space-y-4">
-      {/* Sub-nav */}
-      <div className="flex gap-1 bg-surface-800/50 p-1 rounded-xl border border-surface-700 w-fit">
-        <button
-          onClick={() => setSection("stock-take")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-            section === "stock-take"
-              ? "bg-primary-600 text-white"
-              : "text-surface-400 hover:text-white"
-          }`}
-        >
-          <ClipboardCheck size={14} /> Stock Takes
-        </button>
-        <button
-          onClick={() => setSection("receipts")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-            section === "receipts"
-              ? "bg-primary-600 text-white"
-              : "text-surface-400 hover:text-white"
-          }`}
-        >
-          <PackagePlus size={14} /> Goods Receipts
-          {pendingReceipts.length > 0 && (
-            <span className="ml-1 bg-yellow-500 text-black text-[10px] font-bold rounded-full h-4 min-w-4 px-1 flex items-center justify-center">
-              {pendingReceipts.length}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => setSection("exchanges")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-            section === "exchanges"
-              ? "bg-primary-600 text-white"
-              : "text-surface-400 hover:text-white"
-          }`}
-        >
-          <ArrowLeftRight size={14} /> Exchanges
-          {pendingExchanges.length > 0 && (
-            <span className="ml-1 bg-yellow-500 text-black text-[10px] font-bold rounded-full h-4 min-w-4 px-1 flex items-center justify-center">
-              {pendingExchanges.length}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {section === "stock-take" ? (
-        <StockTakeApprovals />
-      ) : section === "receipts" ? (
-        <ReceiptApprovals />
-      ) : (
-        <ExchangeApprovals />
-      )}
-    </div>
-  );
-};
-
-export default ApprovalsTab;

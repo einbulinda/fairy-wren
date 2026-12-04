@@ -10,6 +10,7 @@ import { useAwaitingPayments } from "@/hooks/useAwaitingPayments";
 import { useLowStockAlerts } from "@/hooks/useLowStockAlerts";
 import { usePendingReceipts } from "@/hooks/useInventory";
 import { usePendingExchanges } from "@/hooks/useExchanges";
+import { canSeeApprovals } from "@/hooks/useApprovalCounts";
 import {
   Menu,
   Search,
@@ -37,8 +38,10 @@ const Header = ({ title, onMenuClick }) => {
   const { markViewed, filterUnviewed } = useViewedNotifications();
   const { awaitingPayments } = useAwaitingPayments();
   const { lowStockAlerts } = useLowStockAlerts();
-  const { data: pendingReceipts = [] } = usePendingReceipts();
-  const { data: pendingExchanges = [] } = usePendingExchanges();
+  // Only approvers can list these (the API refuses everyone else)
+  const isApprover = canSeeApprovals(user?.role);
+  const { data: pendingReceipts = [] } = usePendingReceipts({ enabled: isApprover });
+  const { data: pendingExchanges = [] } = usePendingExchanges({ enabled: isApprover });
 
   const unviewedApprovals = filterUnviewed(pendingApprovals);
   const unviewedReservations = filterUnviewed(pendingReservations);
@@ -362,7 +365,7 @@ const Header = ({ title, onMenuClick }) => {
                           key={r.id}
                           onClick={() => {
                             setNotifOpen(false);
-                            navigate("/inventory/approvals");
+                            navigate("/approvals?tab=receipts");
                           }}
                           className="w-full px-4 py-3 text-left hover:bg-surface-700/50 transition-colors border-b border-surface-700/50 last:border-0"
                         >
@@ -406,7 +409,7 @@ const Header = ({ title, onMenuClick }) => {
                           key={ex.id}
                           onClick={() => {
                             setNotifOpen(false);
-                            navigate("/inventory/approvals");
+                            navigate("/approvals?tab=exchanges");
                           }}
                           className="w-full px-4 py-3 text-left hover:bg-surface-700/50 transition-colors border-b border-surface-700/50 last:border-0"
                         >
@@ -492,7 +495,7 @@ const Header = ({ title, onMenuClick }) => {
 
                 <div className="border-t border-surface-700 flex flex-wrap divide-x divide-surface-700">
                   <button
-                    onClick={() => { setNotifOpen(false); navigate("/inventory/approvals"); }}
+                    onClick={() => { setNotifOpen(false); navigate("/approvals?tab=stock-takes"); }}
                     className="flex-1 px-3 py-2.5 text-xs text-primary-400 hover:bg-surface-700/50 transition-colors flex items-center justify-center gap-1.5 font-medium"
                   >
                     <Eye size={13} />

@@ -72,11 +72,14 @@ export const useAllReceipts = (params = {}) => {
   });
 };
 
-export const usePendingReceipts = () => {
+/** Goods receipts waiting for approval. Directors/Owners only (the API refuses others). */
+export const usePendingReceipts = ({ enabled = true } = {}) => {
   return useQuery({
     queryKey: ["pending-receipts"],
     queryFn: fetchPendingReceipts,
+    enabled,
     staleTime: 30 * 1000,
+    refetchInterval: enabled ? 60 * 1000 : false,
   });
 };
 
@@ -203,6 +206,18 @@ export const useRejectStockTake = () => {
     onError: (err) => {
       toast.error(err.response?.data?.message || "Failed to reject stock take");
     },
+  });
+};
+
+/** Submitted stock takes waiting for approval (Approvals page, sidebar badge). */
+export const usePendingStockTakes = ({ enabled = true } = {}) => {
+  return useQuery({
+    queryKey: ["stock-take-reports", "pending"],
+    queryFn: () => fetchStockTakeReports(),
+    select: (rows) => (rows || []).filter((r) => r.approval_status === "under_review"),
+    enabled,
+    staleTime: 30 * 1000,
+    refetchInterval: enabled ? 60 * 1000 : false,
   });
 };
 

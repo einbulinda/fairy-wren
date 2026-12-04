@@ -3,6 +3,7 @@ const readRepo = require("../repos/inventory.read.repository");
 const stockTakeReadRepo = require("../repos/inventory.stocktake.read.repository");
 const adjustmentsRepo = require("../repos/inventory.adjustments.repository");
 const auditRepo = require("../../audit/audit.repository");
+const approvals = require("../../../websocket/approvals.notify");
 
 // Lazy load broadcast to ensure socket server is initialized first
 let broadcast;
@@ -93,6 +94,8 @@ exports.completeSession = async (stockTakeId, context) => {
     correlation_id: context.correlationId,
   });
 
+  approvals.approvalPending("stock-take", stockTakeId, data?.stock_take_name || "Stock Take");
+
   // Broadcast stock take submission for manager notification
   try {
     getBroadcast()(
@@ -137,6 +140,8 @@ exports.approve = async (stockTakeId, { notes } = {}, context) => {
     metadata: { notes },
   });
 
+  approvals.approvalDecided("stock-take", stockTakeId, "approved");
+
   // Broadcast stock take approval
   try {
     getBroadcast()("stocktake:approved", {
@@ -175,6 +180,8 @@ exports.reject = async (stockTakeId, { reason } = {}, context) => {
     correlation_id: context.correlationId,
     metadata: { reason },
   });
+
+  approvals.approvalDecided("stock-take", stockTakeId, "rejected");
 
   // Broadcast stock take rejection
   try {

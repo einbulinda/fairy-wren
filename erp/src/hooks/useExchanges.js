@@ -61,11 +61,14 @@ export const useAllExchanges = (params = {}) => {
   });
 };
 
-export const usePendingExchanges = () => {
+/** Product exchanges waiting for approval. Directors/Owners only (the API refuses others). */
+export const usePendingExchanges = ({ enabled = true } = {}) => {
   return useQuery({
     queryKey: ["pending-exchanges"],
     queryFn: fetchPendingExchanges,
+    enabled,
     staleTime: 30 * 1000,
+    refetchInterval: enabled ? 60 * 1000 : false,
   });
 };
 

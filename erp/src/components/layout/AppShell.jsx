@@ -17,7 +17,6 @@ import {
   Scale,
   PackagePlus,
   BarChart2,
-  CheckSquare,
   FolderTree,
   Clock,
   List,
@@ -45,7 +44,6 @@ const inventoryNavTabs = [
   { path: "/inventory/receive", short: "Receive", icon: PackagePlus },
   { path: "/inventory/exchanges", short: "Exchange", icon: ArrowLeftRight },
   { path: "/inventory/reports", short: "Reports", icon: BarChart2 },
-  { path: "/inventory/approvals", short: "Approve", icon: CheckSquare },
   { path: "/inventory/conversions", short: "Convert", icon: RefreshCw },
   { path: "/inventory/insights", short: "Insights", icon: TrendingUp },
 ];

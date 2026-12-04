@@ -1,11 +1,10 @@
-import { useLocation, useNavigate } from "react-router";
-import { Package, PackagePlus, BarChart2, CheckSquare, RefreshCw, TrendingUp, ArrowLeftRight } from "lucide-react";
+import { Navigate, useLocation, useNavigate } from "react-router";
+import { Package, PackagePlus, BarChart2, RefreshCw, TrendingUp, ArrowLeftRight } from "lucide-react";
 import { useStockItems } from "@/hooks/useInventory";
 import StockTab from "@/components/inventory/StockTab";
 import ReceiveTab from "@/components/inventory/ReceiveTab";
 import ReportsTab from "@/components/inventory/ReportsTab";
 import ReportDetailView from "@/components/inventory/ReportDetailView";
-import ApprovalsTab from "@/components/inventory/ApprovalsTab";
 import ConversionTab from "@/components/inventory/ConversionTab";
 import AdjustmentInsightsTab from "@/components/inventory/AdjustmentInsightsTab";
 import ExchangesTab from "@/components/inventory/ExchangesTab";
@@ -15,7 +14,6 @@ const TABS = [
   { path: "/inventory/receive", label: "Receive", short: "Receive", icon: PackagePlus },
   { path: "/inventory/exchanges", label: "Exchanges", short: "Exchange", icon: ArrowLeftRight },
   { path: "/inventory/reports", label: "Reports", short: "Reports", icon: BarChart2 },
-  { path: "/inventory/approvals", label: "Approvals", short: "Approve", icon: CheckSquare },
   { path: "/inventory/conversions", label: "Conversions", short: "Convert", icon: RefreshCw },
   { path: "/inventory/insights", label: "Adj. Insights", short: "Insights", icon: TrendingUp },
 ];
@@ -24,6 +22,9 @@ const InventoryPage = () => {
   const { pathname, state } = useLocation();
   const navigate = useNavigate();
   const { data: stockItems = [], isLoading, refetch } = useStockItems();
+
+  // Inventory approvals moved to the Approvals page (sidebar → Main)
+  if (pathname.startsWith("/inventory/approvals")) return <Navigate to="/approvals?tab=stock-takes" replace />;
 
   // Detail views — no tab bar
   const detailMatch = pathname.match(/\/inventory\/reports\/(.+)$/);
@@ -71,7 +72,6 @@ const InventoryPage = () => {
       )}
       {activeTab === "/inventory/exchanges" && <ExchangesTab />}
       {activeTab === "/inventory/reports" && <ReportsTab />}
-      {activeTab === "/inventory/approvals" && <ApprovalsTab />}
       {activeTab === "/inventory/conversions" && <ConversionTab />}
       {activeTab === "/inventory/insights" && <AdjustmentInsightsTab />}
     </div>

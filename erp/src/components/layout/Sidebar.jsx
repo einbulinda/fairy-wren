@@ -25,7 +25,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { usePendingApprovalCount } from "@/hooks/useCollectionApprovals";
+import { INVENTORY_APPROVER_ROLES, useApprovalCounts } from "@/hooks/useApprovalCounts";
 import fwLogo from "/fairy-logo-only.png";
 import { useState } from "react";
 
@@ -34,8 +34,9 @@ const navSections = [
     label: "Main",
     items: [
       { to: "/", icon: BarChart3, label: "Dashboard" },
-      // Owners decide bill transfers (and later collection plans)
-      { to: "/approvals", icon: ClipboardCheck, label: "Approvals", ownerOnly: true },
+      // Owners decide collection plans, transfers, recoveries; Owners and
+      // Directors decide stock takes, goods receipts and exchanges
+      { to: "/approvals", icon: ClipboardCheck, label: "Approvals", roles: INVENTORY_APPROVER_ROLES },
       // Open debt by staff member, bad debts, collection reports
       { to: "/debts", icon: Wallet, label: "Staff Debts", ownerOnly: true },
     ],
@@ -130,9 +131,10 @@ const NavItem = ({ item, onClose, minimized, badge = 0 }) => {
 const Sidebar = ({ open, onClose, minimized, onToggleMinimized }) => {
   const [collapsed, setCollapsed] = useState({});
   const { user } = useAuth();
-  const canSee = (item) => !item.ownerOnly || user?.role === "owner";
-  // Waiting checkpoints + bill transfers, on the Approvals item (Owners)
-  const { data: pendingApprovals = 0 } = usePendingApprovalCount(user?.role === "owner");
+  const canSee = (item) =>
+    (!item.ownerOnly || user?.role === "owner") && (!item.roles || item.roles.includes(user?.role));
+  // Everything waiting on the Approvals page, as a badge on its item
+  const { total: pendingApprovals } = useApprovalCounts();
 
   const toggleSection = (label) => {
     setCollapsed((prev) => ({ ...prev, [label]: !prev[label] }));

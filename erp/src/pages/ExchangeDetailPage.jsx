@@ -128,7 +128,7 @@ const ExchangeDetailPage = () => {
                 <button
                   onClick={() =>
                     approveMutation.mutate(id, {
-                      onSuccess: () => navigate("/inventory/approvals"),
+                      onSuccess: () => navigate("/approvals?tab=exchanges"),
                     })
                   }
                   disabled={approveMutation.isPending}
@@ -176,7 +176,7 @@ const ExchangeDetailPage = () => {
                         onSuccess: () => {
                           setShowRejectForm(false);
                           setRejectReason("");
-                          navigate("/inventory/approvals");
+                          navigate("/approvals?tab=exchanges");
                         },
                       },
                     )

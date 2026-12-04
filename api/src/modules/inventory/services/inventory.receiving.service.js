@@ -3,6 +3,7 @@ const receiptsRepo = require("../repos/inventory.receipts.repository");
 const restockService = require("../repos/inventory.adjustments.repository");
 const ledgerRepo = require("../repos/inventory.ledger.repository");
 const auditRepo = require("../../audit/audit.repository");
+const approvals = require("../../../websocket/approvals.notify");
 const journalRepo = require("../../journals/journals.repository");
 const accountsRepo = require("../../accounts/accounts.repository");
 const supplierPaymentsRepo = require("../../suppliers/suppliers.repository");
@@ -264,6 +265,10 @@ exports.receiveInventory = async (payload, context) => {
     },
   });
 
+  if (approvalStatus === "pending") {
+    approvals.approvalPending("receipt", data, payload.invoice_number);
+  }
+
   return { id: data, approval_status: approvalStatus };
 };
 
@@ -289,6 +294,7 @@ exports.approveReceipt = async (id, context) => {
     performed_by: context.userId,
     correlation_id: context.correlationId,
   });
+  approvals.approvalDecided("receipt", id, "approved");
 
   return { id };
 };
@@ -304,6 +310,7 @@ exports.rejectReceipt = async (id, payload, context) => {
     correlation_id: context.correlationId,
     metadata: { reason: payload.reason },
   });
+  approvals.approvalDecided("receipt", id, "rejected");
 
   return { id };
 };

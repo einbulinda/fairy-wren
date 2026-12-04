@@ -213,7 +213,7 @@ const ReceiptDetailPage = () => {
                 <button
                   onClick={() =>
                     approveMutation.mutate(id, {
-                      onSuccess: () => navigate("/inventory/approvals"),
+                      onSuccess: () => navigate("/approvals?tab=receipts"),
                     })
                   }
                   disabled={approveMutation.isPending}
@@ -363,7 +363,7 @@ const ReceiptDetailPage = () => {
                         onSuccess: () => {
                           setShowRejectForm(false);
                           setRejectReason("");
-                          navigate("/inventory/approvals");
+                          navigate("/approvals?tab=receipts");
                         },
                       },
                     )

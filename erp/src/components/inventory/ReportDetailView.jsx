@@ -78,7 +78,7 @@ const ReportDetailView = ({ id }) => {
   const { state } = useLocation();
   const backTo =
     state?.from === "approvals"
-      ? { path: "/inventory/approvals", label: "Back to Approvals" }
+      ? { path: "/approvals?tab=stock-takes", label: "Back to Approvals" }
       : { path: "/inventory/reports", label: "Back to Reports" };
 
   const { data: report, isLoading, isError } = useStockTakeDetail(id);

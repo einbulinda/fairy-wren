@@ -4,6 +4,13 @@ import { useAuth } from "./useAuth";
 import { useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 
+// approval:pending / approval:decided kinds → the query their list lives in
+const APPROVAL_KINDS = {
+  "stock-take": { label: "Stock take", queryKey: ["stock-take-reports"] },
+  receipt: { label: "Goods receipt", queryKey: ["pending-receipts"] },
+  exchange: { label: "Product exchange", queryKey: ["pending-exchanges"] },
+};
+
 /**
  * Hook to enable real-time synchronization for ERP
  * Provides manager notifications for payments, inventory alerts, etc.
@@ -86,20 +93,30 @@ export const useRealtimeSync = () => {
     }
   }, [isManager]);
 
-  // Handle stock take awaiting approval (MANAGER ONLY)
+  // Stock take submitted: the toast comes with approval:pending (to approvers)
   const handleStockTakeAwaitingApproval = useCallback((data) => {
     console.log("[Realtime] Stock take awaiting approval:", data);
-    
-    if (userPermissions.includes("approve_stock_take")) {
-      toast.success(
-        `Stock take needs approval: ${data.stockTakeName}`,
-        {
-          duration: 10000,
-          icon: "📋",
-        }
-      );
-    }
-  }, [userPermissions]);
+    queryClient.invalidateQueries({ queryKey: ["stock-take-reports"] });
+  }, [queryClient]);
+
+  // Something joined the Approvals page (sent to Owners and Directors only):
+  // refresh its list and the sidebar badge, and say so
+  const handleApprovalPending = useCallback((data) => {
+    console.log("[Realtime] Approval pending:", data);
+    const what = APPROVAL_KINDS[data.kind];
+    if (!what) return;
+    queryClient.invalidateQueries({ queryKey: what.queryKey });
+    toast(`${what.label} needs approval${data.label ? `: ${data.label}` : ""}`, {
+      duration: 8000,
+      icon: "🔔",
+    });
+  }, [queryClient]);
+
+  // Decided (possibly by another approver): drop it from lists and the badge
+  const handleApprovalDecided = useCallback((data) => {
+    const what = APPROVAL_KINDS[data.kind];
+    if (what) queryClient.invalidateQueries({ queryKey: what.queryKey });
+  }, [queryClient]);
 
   // Handle stock take approved
   const handleStockTakeApproved = useCallback((data) => {
@@ -159,6 +176,8 @@ export const useRealtimeSync = () => {
     subscribe("stocktake:awaiting_approval", handleStockTakeAwaitingApproval);
     subscribe("stocktake:approved", handleStockTakeApproved);
     subscribe("stocktake:rejected", handleStockTakeRejected);
+    subscribe("approval:pending", handleApprovalPending);
+    subscribe("approval:decided", handleApprovalDecided);
 
     return () => {
       console.log("[Realtime] Cleaning up subscriptions");
@@ -173,6 +192,8 @@ export const useRealtimeSync = () => {
       unsubscribe("stocktake:awaiting_approval", handleStockTakeAwaitingApproval);
       unsubscribe("stocktake:approved", handleStockTakeApproved);
       unsubscribe("stocktake:rejected", handleStockTakeRejected);
+      unsubscribe("approval:pending", handleApprovalPending);
+      unsubscribe("approval:decided", handleApprovalDecided);
       
       emit("unsubscribe:bills");
       emit("unsubscribe:inventory");
@@ -195,6 +216,8 @@ export const useRealtimeSync = () => {
     handleStockTakeAwaitingApproval,
     handleStockTakeApproved,
     handleStockTakeRejected,
+    handleApprovalPending,
+    handleApprovalDecided,
   ]);
 
   return { isConnected };

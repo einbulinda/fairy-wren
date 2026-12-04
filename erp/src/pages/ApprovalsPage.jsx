@@ -11,7 +11,11 @@ import {
   Wallet,
   XCircle,
   HandCoins,
+  PackagePlus,
+  ArrowLeftRight,
 } from "lucide-react";
+import { ExchangeApprovals, ReceiptApprovals, StockTakeApprovals } from "@/components/approvals/InventoryApprovals";
+import { canSeeApprovals, useApprovalCounts } from "@/hooks/useApprovalCounts";
 import {
   useCollectionApprovals,
   useDecideCheckpoint,
@@ -626,24 +630,34 @@ const RecoveriesPanel = () => {
    PAGE
    ====================================================== */
 
+// ownerOnly: collection tabs (the API allows Owners only). The inventory tabs
+// are open to Owners and Directors, the roles the approve routes allow.
 const PAGE_TABS = [
-  { key: "collections", label: "Collection plans", icon: CalendarClock },
-  { key: "transfers", label: "Bill transfers", icon: ArrowRightLeft },
-  { key: "recoveries", label: "Recoveries", icon: HandCoins },
+  { key: "collections", label: "Collection plans", icon: CalendarClock, ownerOnly: true },
+  { key: "transfers", label: "Bill transfers", icon: ArrowRightLeft, ownerOnly: true },
+  { key: "recoveries", label: "Recoveries", icon: HandCoins, ownerOnly: true },
+  { key: "stock-takes", label: "Stock takes", icon: ClipboardCheck },
+  { key: "receipts", label: "Goods receipts", icon: PackagePlus },
+  { key: "exchanges", label: "Exchanges", icon: ArrowLeftRight },
 ];
 
-/** Approvals (sidebar → Main, Owners only): collection plans, bill transfers, payroll recoveries. */
+/**
+ * Approvals (sidebar → Main): collection plans, bill transfers, payroll
+ * recoveries (Owners), and stock takes, goods receipts, exchanges (Owners, Directors).
+ */
 const ApprovalsPage = () => {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = PAGE_TABS.some((t) => t.key === params.get("tab")) ? params.get("tab") : "collections";
+  const counts = useApprovalCounts();
+  const tabs = PAGE_TABS.filter((t) => !t.ownerOnly || user?.role === "owner");
+  const tab = tabs.some((t) => t.key === params.get("tab")) ? params.get("tab") : tabs[0]?.key;
 
-  if (user?.role !== "owner") {
+  if (!canSeeApprovals(user?.role)) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center text-surface-400">
         <ShieldAlert size={40} className="mb-3 text-surface-600" />
-        <p className="text-white font-semibold">Owners only</p>
-        <p className="text-sm mt-1">Approvals are decided by the business owners.</p>
+        <p className="text-white font-semibold">Owners and Directors only</p>
+        <p className="text-sm mt-1">Approvals are decided by the business owners and directors.</p>
       </div>
     );
   }
@@ -656,7 +670,7 @@ const ApprovalsPage = () => {
         </h1>
       </div>
       <div className="flex gap-2 flex-wrap">
-        {PAGE_TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.key}
             onClick={() => setParams({ tab: t.key })}
@@ -665,12 +679,20 @@ const ApprovalsPage = () => {
             }`}
           >
             <t.icon size={16} /> {t.label}
+            {counts[t.key] > 0 && (
+              <span className="min-w-5 h-5 px-1.5 rounded-full bg-amber-500 text-[11px] font-bold text-black flex items-center justify-center">
+                {counts[t.key] > 99 ? "99+" : counts[t.key]}
+              </span>
+            )}
           </button>
         ))}
       </div>
       {tab === "collections" && <CollectionsPanel />}
       {tab === "transfers" && <TransfersPanel />}
       {tab === "recoveries" && <RecoveriesPanel />}
+      {tab === "stock-takes" && <StockTakeApprovals />}
+      {tab === "receipts" && <ReceiptApprovals />}
+      {tab === "exchanges" && <ExchangeApprovals />}
     </div>
   );
 };
