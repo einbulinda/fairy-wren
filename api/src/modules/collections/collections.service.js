@@ -118,6 +118,7 @@ function billDto(b, today, policy) {
           createdAt: b.pending_transfer.created_at,
         }
       : null,
+    transferCount: Number(b.transfer_count || 0),
   };
 }
 

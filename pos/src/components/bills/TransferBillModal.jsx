@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { BillsService } from "@/services/bills.service";
 import { useBillOwners } from "@/hooks/useBillOwners";
 import { titleCase } from "@/utils/common";
+import { MAX_BILL_TRANSFERS, transfersLeft } from "@/utils/billTransfer";
 
 const MIN_PIN = 4;
 const MAX_PIN = 8;
@@ -82,6 +83,8 @@ const TransferBillModal = ({ bill, mode, onClose, onDone }) => {
   const [error, setError] = useState("");
 
   const newOwner = mode === "pending" ? pending?.to_user : target;
+  const left = transfersLeft(bill);
+  const used = MAX_BILL_TRANSFERS - left;
   const choices = owners.filter((o) => o.id !== currentOwnerId);
 
   const finish = (msg) => {
@@ -159,7 +162,19 @@ const TransferBillModal = ({ bill, mode, onClose, onDone }) => {
           </button>
         </div>
 
-        {step === "pick" && (
+        <p className={`text-xs ${left > 0 ? "text-gray-400" : "text-red-300"}`}>
+          {left > 0
+            ? `Transfer ${used + 1} of ${MAX_BILL_TRANSFERS} for this bill${left === 1 ? ": the last one allowed" : ""}.`
+            : `This bill has already changed owner ${MAX_BILL_TRANSFERS} times, the most allowed.`}
+        </p>
+
+        {step === "pick" && left === 0 && (
+          <button onClick={onClose} className="w-full h-11 rounded-xl bg-gray-800 hover:bg-gray-700 text-sm font-semibold">
+            Close
+          </button>
+        )}
+
+        {step === "pick" && left > 0 && (
           <>
             <p className="text-sm text-gray-300">Who is taking over this table? The bill's debt goes with it.</p>
             <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto">

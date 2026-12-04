@@ -13,6 +13,7 @@ import {
   Loader2,
   ChevronDown,
   Layers,
+  ArrowRightLeft,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -21,6 +22,8 @@ import { BillsService } from "@/services/bills.service";
 import { MpesaService } from "@/services/mpesa.service";
 import StkModal from "@/components/mpesa/StkPromptModal";
 import BatchPromptModal from "@/components/mpesa/BatchPromptModal";
+import TransferBillModal from "@/components/bills/TransferBillModal";
+import { toTransferBill, transfersLeft, voidExpired } from "@/utils/billTransfer";
 import { groupBillsByCustomer } from "@/utils/billGroups";
 import { canSendStk } from "@/utils/mpesa";
 import { formatCurrency, titleCase } from "@/utils/common";
@@ -90,7 +93,7 @@ const SummaryCard = ({ icon, label, count, amount, note, tone }) => (
   </div>
 );
 
-const BillRow = ({ bill, canPrompt, onPrompt, canVoid, onVoid }) => {
+const BillRow = ({ bill, canPrompt, onPrompt, canVoid, onVoid, onTransfer }) => {
   const days = ageDays(bill.billDate);
   const old = days >= OLD_BILL_DAYS;
   const veryOld = days >= OLD_BILL_DAYS * 4;
@@ -109,6 +112,15 @@ const BillRow = ({ bill, canPrompt, onPrompt, canVoid, onVoid }) => {
             <span className="px-2 py-0.5 rounded-full text-[11px] bg-orange-500/20 text-orange-400">Awaiting confirmation</span>
           )}
           {prompt && <span className={`px-2 py-0.5 rounded-full text-[11px] ${prompt[1]}`}>{prompt[0]}</span>}
+          {bill.pendingTransfer && (
+            <button
+              onClick={() => onTransfer?.(bill, "pending")}
+              title="Accept with the new owner's PIN, or cancel"
+              className="px-2 py-0.5 rounded-full text-[11px] bg-purple-500/20 text-purple-300 hover:bg-purple-500/30 flex items-center gap-1"
+            >
+              <ArrowRightLeft size={11} /> Moving to {titleCase(bill.pendingTransfer.to_user?.name)}
+            </button>
+          )}
           {old && (
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] flex items-center gap-1 ${
@@ -144,7 +156,17 @@ const BillRow = ({ bill, canPrompt, onPrompt, canVoid, onVoid }) => {
             <Smartphone size={16} /> M-Pesa prompt
           </button>
         )}
-        {canVoid && (
+        {onTransfer && !bill.pendingTransfer && transfersLeft(bill) > 0 && (
+          <button
+            onClick={() => onTransfer(bill, "request")}
+            title={`Move this bill and its debt to another waiter (${transfersLeft(bill)} transfer${transfersLeft(bill) === 1 ? "" : "s"} left)`}
+            aria-label={`Transfer ${bill.invoiceNumber}`}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-purple-200 bg-purple-500/15 hover:bg-purple-500/25"
+          >
+            <ArrowRightLeft size={16} /> Transfer
+          </button>
+        )}
+        {canVoid && !voidExpired(bill) && (
           <button
             onClick={() => onVoid(bill)}
             title="Void this bill"
@@ -163,7 +185,7 @@ const BillRow = ({ bill, canPrompt, onPrompt, canVoid, onVoid }) => {
  * A customer's open bills as one card: their total, one M-Pesa prompt for all
  * of them (temporary batch reference), and each bill with its own prompt.
  */
-const CustomerBills = ({ group, canPrompt, onPrompt, onPromptAll, canVoid, onVoid }) => {
+const CustomerBills = ({ group, canPrompt, onPrompt, onPromptAll, canVoid, onVoid, onTransfer }) => {
   const [open, setOpen] = useState(false);
   const balance = group.bills.reduce((t, b) => t + b.balance, 0);
   const promptable = group.bills.filter((b) => b.payable >= 1);
@@ -221,7 +243,15 @@ const CustomerBills = ({ group, canPrompt, onPrompt, onPromptAll, canVoid, onVoi
         <div className="border-t border-yellow-500/20 py-2 pr-2 pl-3">
           <div className="grid gap-2 pl-3 border-l-2 border-yellow-500/30">
           {group.bills.map((b) => (
-              <BillRow key={b.id} bill={b} canPrompt={canPrompt} onPrompt={onPrompt} canVoid={canVoid} onVoid={onVoid} />
+              <BillRow
+                key={b.id}
+                bill={b}
+                canPrompt={canPrompt}
+                onPrompt={onPrompt}
+                canVoid={canVoid}
+                onVoid={onVoid}
+                onTransfer={onTransfer}
+              />
             ))}
           </div>
         </div>
@@ -242,6 +272,7 @@ const GroupedBills = ({ bills, ...rest }) => (
           onPrompt={rest.onPrompt}
           canVoid={rest.canVoid}
           onVoid={rest.onVoid}
+          onTransfer={rest.onTransfer}
         />
       ) : (
         <CustomerBills key={g.key} group={g} {...rest} />
@@ -357,6 +388,9 @@ const OpenBillsView = () => {
   const [promptBill, setPromptBill] = useState(null);
   const [promptGroup, setPromptGroup] = useState(null); // { name, bills }
   const [voidBill, setVoidBill] = useState(null);
+  const [transfer, setTransfer] = useState(null); // { bill, mode: "request" | "pending" }
+  const openTransfer = (b, mode) =>
+    setTransfer({ mode, bill: toTransferBill(b, b.ownerUser ?? { id: b.ownerId, name: b.servedBy }) });
   const [onlyOld, setOnlyOld] = useState(false);
   const canVoid = ["owner", "admin"].includes(user?.role) || !!user?.permissions?.includes("approve_payments");
 
@@ -563,6 +597,7 @@ const OpenBillsView = () => {
                 onPromptAll={(g, bills) => setPromptGroup({ name: g.name, bills })}
                 canVoid={canVoid}
                 onVoid={setVoidBill}
+                onTransfer={openTransfer}
               />
             </Section>
             <Section
@@ -578,6 +613,7 @@ const OpenBillsView = () => {
                 onPromptAll={(g, bills) => setPromptGroup({ name: g.name, bills })}
                 canVoid={canVoid}
                 onVoid={setVoidBill}
+                onTransfer={openTransfer}
               />
             </Section>
           </div>
@@ -591,6 +627,15 @@ const OpenBillsView = () => {
           bills={promptGroup.bills}
           onClose={() => setPromptGroup(null)}
           onPaid={load}
+        />
+      )}
+      {transfer && (
+        <TransferBillModal
+          key={`${transfer.bill.id}-${transfer.mode}`}
+          bill={transfer.bill}
+          mode={transfer.mode}
+          onClose={() => setTransfer(null)}
+          onDone={load}
         />
       )}
       {voidBill && (

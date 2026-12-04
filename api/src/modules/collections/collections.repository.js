@@ -104,7 +104,9 @@ exports.listOwnedOpenBills = async (userId) => {
                JOIN profiles tu ON tu.id = t.to_owner
                JOIN profiles rq ON rq.id = t.requested_by
               WHERE t.bill_id = b.id AND t.status = 'pending'
-              LIMIT 1) AS pending_transfer
+              LIMIT 1) AS pending_transfer,
+            (SELECT count(*)::int FROM bill_owner_transfers tc
+              WHERE tc.bill_id = b.id AND tc.status IN ('accepted', 'approved')) AS transfer_count
      FROM bills b
      JOIN bill_totals bt ON bt.bill_id = b.id
      WHERE b.owner_id = $1

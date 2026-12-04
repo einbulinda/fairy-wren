@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useState, useMemo } from "react";
 import { formatCurrency, titleCase } from "@/utils/common";
+import { MAX_BILL_TRANSFERS, transfersLeft, voidExpired } from "@/utils/billTransfer";
 import {
   calculateBillTotals,
   calculateBillPaymentInfo,
@@ -65,12 +66,8 @@ const CurrentBill = ({
     );
   }, [bill]);
 
-  const canVoid = useMemo(() => {
-    if (!bill) return false;
-    const now = new Date();
-    const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-    return new Date(bill.created_at) >= twentyFourHoursAgo;
-  }, [bill]);
+  // Only in the bill's first 24 hours (the API refuses later voids too).
+  const canVoid = useMemo(() => !!bill && !voidExpired(bill), [bill]);
   const hasStockWarnings = Object.keys(stockWarnings).length > 0;
   const hasCriticalStockError = Object.values(stockWarnings).some(
     (w) => w?.severity === "error",
@@ -127,7 +124,15 @@ const CurrentBill = ({
                       <p className="text-purple-400/80">Entered by {titleCase(bill.created_by_user.name)}</p>
                     )}
                 </div>
-                {onTransfer && !bill.pending_transfer && (
+                {onTransfer && !bill.pending_transfer && transfersLeft(bill) === 0 && (
+                  <span
+                    className="shrink-0 text-[11px] text-gray-500"
+                    title={`A bill can change owner at most ${MAX_BILL_TRANSFERS} times`}
+                  >
+                    No transfers left
+                  </span>
+                )}
+                {onTransfer && !bill.pending_transfer && transfersLeft(bill) > 0 && (
                   <button
                     onClick={() => onTransfer("request")}
                     className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-purple-200 bg-purple-500/15 hover:bg-purple-500/25"
@@ -590,6 +595,7 @@ const CurrentBill = ({
               <button
                 onClick={canVoid ? onVoidBill : undefined}
                 disabled={!canVoid}
+                title={canVoid ? "Void this bill" : "Bills more than 24 hours old can't be voided"}
                 className={`flex-1 py-2.5 flex flex-col items-center justify-center gap-0.5 rounded-xl border transition-colors touch-manipulation ${
                   canVoid
                     ? "bg-red-900/20 hover:bg-red-900/40 active:bg-red-900/50 border-red-500/30"

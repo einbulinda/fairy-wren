@@ -5,6 +5,16 @@ const pool = require("../../config/db");
  * who entered it, and any ownership transfer waiting for acceptance.
  * Sub-selects, so they work in grouped and plain queries alike.
  */
+/** A bill changes owner at most this many times (accepted or approved transfers). */
+const MAX_BILL_TRANSFERS = 3;
+/** A bill can be voided only this long after it was opened. */
+const VOID_WINDOW_HOURS = 24;
+exports.MAX_BILL_TRANSFERS = MAX_BILL_TRANSFERS;
+exports.VOID_WINDOW_HOURS = VOID_WINDOW_HOURS;
+
+const TRANSFER_COUNT_SQL = `(SELECT count(*)::int FROM bill_owner_transfers tc
+          WHERE tc.bill_id = b.id AND tc.status IN ('accepted', 'approved'))`;
+
 const OWNER_SQL = `
         b.owner_id,
         (SELECT json_build_object('id', ow.id, 'name', ow.name) FROM profiles ow WHERE ow.id = b.owner_id) AS owner_user,
@@ -18,7 +28,9 @@ const OWNER_SQL = `
            JOIN profiles tu ON tu.id = t.to_owner
            JOIN profiles rq ON rq.id = t.requested_by
           WHERE t.bill_id = b.id AND t.status = 'pending'
-          LIMIT 1) AS pending_transfer`;
+          LIMIT 1) AS pending_transfer,
+        ${TRANSFER_COUNT_SQL} AS transfer_count,
+        (b.created_at < now() - interval '${VOID_WINDOW_HOURS} hours') AS void_expired`;
 
 const CREATED_BY_SQL = `
         (SELECT json_build_object('id', cu.id, 'name', cu.name) FROM profiles cu WHERE cu.id = b.created_by) AS created_by_user`;
@@ -320,9 +332,10 @@ exports.listOpenBillsWithTotals = async () => {
   const { rows } = await pool.query(
     `SELECT b.id, b.invoice_number, b.customer_name, b.status, b.created_at,
             to_char(b.created_at AT TIME ZONE 'Africa/Nairobi', 'YYYY-MM-DD') AS bill_date,
-            bt.created_by_name, ow.name AS owner_name, b.owner_id, bt.total, bt.amount_paid, bt.pending_amount,
+            bt.created_by_name, ow.name AS owner_name, bt.total, bt.amount_paid, bt.pending_amount,
             bt.balance_due, bt.payable_amount,
-            stk.status AS stk_status, stk.created_at AS stk_at
+            stk.status AS stk_status, stk.created_at AS stk_at,
+            ${OWNER_SQL}
      FROM bills b
      JOIN bill_totals bt ON bt.bill_id = b.id
      LEFT JOIN profiles ow ON ow.id = b.owner_id
@@ -514,7 +527,10 @@ exports.findBillOwner = async (userId) => {
 /** The bill's current owner and status. */
 exports.getBillOwnership = async (billId) => {
   const { rows } = await pool.query(
-    "SELECT id, owner_id, status, customer_name, invoice_number FROM bills WHERE id = $1",
+    `SELECT b.id, b.owner_id, b.status, b.customer_name, b.invoice_number, b.created_at,
+            ${TRANSFER_COUNT_SQL} AS transfer_count,
+            (b.created_at < now() - interval '${VOID_WINDOW_HOURS} hours') AS void_expired
+     FROM bills b WHERE b.id = $1`,
     [billId],
   );
   return rows[0] || null;

@@ -90,6 +90,7 @@ exports.listBills = async (filters) => {
 exports.updateStatus = async (id, payload, context) => {
   const dto = UpdateBillStatusDTO(payload);
   if (!dto.status) throw new Error("INVALID_BILL_STATUS");
+  if (dto.status === "void") await assertVoidable(id);
 
   const { data, error } = await repo.updateBillStatus(
     id,
@@ -111,11 +112,20 @@ exports.updateStatus = async (id, payload, context) => {
   return data;
 };
 
+/** Bills can be voided only in their first 24 hours (VOID_WINDOW_HOURS). */
+async function assertVoidable(id) {
+  const bill = await repo.getBillOwnership(id);
+  if (!bill) throw new Error("BILL_NOT_FOUND");
+  if (bill.void_expired) throw new Error("BILL_VOID_TOO_OLD");
+}
+
 exports.voidBill = async (id, context, reason) => {
   /**
    * Reverse inventory movements and journal entries posted at round submission,
    * then mark bill as void.
    */
+  await assertVoidable(id);
+
   // Bank-verified M-Pesa money matched to this bill must be released back to
   // the notification (reverse allocation) first, or it would be stranded.
   if (await mpesaRepo.billHasActiveAllocations(id)) {
@@ -335,6 +345,10 @@ const openBillDto = (b) => ({
   billDate: b.bill_date,
   servedBy: b.owner_name || b.created_by_name,
   ownerId: b.owner_id,
+  ownerUser: b.owner_user,
+  pendingTransfer: b.pending_transfer,
+  transferCount: Number(b.transfer_count || 0),
+  voidExpired: !!b.void_expired,
   enteredBy: b.created_by_name,
   total: r2(b.total),
   paid: r2(b.amount_paid),
@@ -584,7 +598,14 @@ const logTransfer = (action, transfer, context, extra = {}) =>
 /** Staff a bill can be opened for or transferred to. */
 exports.listBillOwners = () => repo.listBillOwners();
 
-async function decide(transferId, decision, context, note) {
+/** A bill changes owner at most MAX_BILL_TRANSFERS times. */
+async function assertTransfersLeft(billOrId) {
+  const bill = typeof billOrId === "string" ? await repo.getBillOwnership(billOrId) : billOrId;
+  if (bill && bill.transfer_count >= repo.MAX_BILL_TRANSFERS) throw new Error("BILL_TRANSFER_LIMIT");
+}
+
+async function decide(transferId, decision, context, note, billId) {
+  if (billId && (decision === "accepted" || decision === "approved")) await assertTransfersLeft(billId);
   try {
     return await repo.decideOwnerTransfer({ transferId, decision, decidedBy: context.userId, note });
   } catch (err) {
@@ -602,6 +623,7 @@ exports.requestOwnerTransfer = async (billId, payload = {}, context) => {
   const toOwner = payload.toUserId;
   if (!UUID_RE.test(toOwner || "")) throw new Error("BILL_OWNER_INVALID");
   if (toOwner === bill.owner_id) throw new Error("BILL_TRANSFER_SAME_OWNER");
+  await assertTransfersLeft(bill);
   if (!(await repo.findBillOwner(toOwner))) throw new Error("BILL_OWNER_INVALID");
 
   // Check the PIN before creating anything, so a wrong PIN leaves no request behind.
@@ -624,7 +646,7 @@ exports.requestOwnerTransfer = async (billId, payload = {}, context) => {
     return { transfer: { ...transfer }, status: "pending" };
   }
 
-  const result = await decide(transfer.id, "accepted", { ...context, userId: acceptedBy }, "accepted with PIN at request");
+  const result = await decide(transfer.id, "accepted", { ...context, userId: acceptedBy }, "accepted with PIN at request", billId);
   logTransfer("BILL_OWNER_TRANSFER_ACCEPTED", transfer, { ...context, userId: acceptedBy });
   return { transfer: { ...transfer, status: "accepted" }, status: "accepted", result };
 };
@@ -637,7 +659,7 @@ exports.acceptOwnerTransfer = async (transferId, payload = {}, context) => {
   if (transfer.status !== "pending") throw new Error("BILL_TRANSFER_NOT_PENDING");
 
   const acceptedBy = await verifyNewOwnerPin(payload.pin, transfer.to_owner);
-  const result = await decide(transferId, "accepted", { ...context, userId: acceptedBy }, "accepted with PIN");
+  const result = await decide(transferId, "accepted", { ...context, userId: acceptedBy }, "accepted with PIN", transfer.bill_id);
   logTransfer("BILL_OWNER_TRANSFER_ACCEPTED", transfer, { ...context, userId: acceptedBy });
   return result;
 };
@@ -652,7 +674,7 @@ exports.decideOwnerTransferAsOwner = async (transferId, approve, payload = {}, c
   const note = typeof payload.note === "string" ? payload.note.trim().slice(0, 300) || null : null;
   if (!approve && !note) throw new Error("BILL_TRANSFER_REASON_REQUIRED");
 
-  const result = await decide(transferId, approve ? "approved" : "rejected", context, note);
+  const result = await decide(transferId, approve ? "approved" : "rejected", context, note, transfer.bill_id);
   if (!approve) await repo.touchBill(transfer.bill_id).catch(() => {});
   logTransfer(approve ? "BILL_OWNER_TRANSFER_APPROVED" : "BILL_OWNER_TRANSFER_REJECTED", transfer, context, { note });
   return result;

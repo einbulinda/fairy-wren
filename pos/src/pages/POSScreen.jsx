@@ -242,6 +242,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
       owner_id: fresh.owner_id,
       owner_user: fresh.owner_user,
       pending_transfer: fresh.pending_transfer,
+      transfer_count: fresh.transfer_count,
       created_by_user: activeBill.created_by_user ?? fresh.created_by_user,
     };
   }, [activeBill, bills]);

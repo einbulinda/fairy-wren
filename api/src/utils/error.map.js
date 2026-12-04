@@ -114,6 +114,11 @@ const ERROR_MAP = {
   BILL_OWNER_INVALID: { status: 400, message: "Choose an active POS user as the bill's owner" },
   BILL_OWNER_IS_OWNER: { status: 400, message: "Bills can't be opened in an Owner's name. Choose the waiter holding the table." },
   BILL_TRANSFER_SAME_OWNER: { status: 400, message: "The bill already belongs to that waiter" },
+  BILL_TRANSFER_LIMIT: { status: 409, message: "This bill has already changed owner 3 times, the most allowed" },
+  BILL_VOID_TOO_OLD: {
+    status: 409,
+    message: "Bills more than 24 hours old can't be voided. If it can't be collected, an Owner can write it off",
+  },
   BILL_TRANSFER_NOT_FOUND: { status: 404, message: "Transfer request not found" },
   BILL_TRANSFER_NOT_PENDING: { status: 409, message: "This transfer has already been decided" },
   BILL_TRANSFER_BILL_CLOSED: { status: 409, message: "The bill is no longer open" },

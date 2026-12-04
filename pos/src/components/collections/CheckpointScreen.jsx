@@ -26,6 +26,7 @@ import { MpesaService } from "@/services/mpesa.service";
 import StkPromptModal from "@/components/mpesa/StkPromptModal";
 import BatchPromptModal from "@/components/mpesa/BatchPromptModal";
 import TransferBillModal from "@/components/bills/TransferBillModal";
+import { toTransferBill, transfersLeft } from "@/utils/billTransfer";
 import SwitchUserModal from "@/components/layout/SwitchUserModal";
 import { canSendStk } from "@/utils/mpesa";
 import { formatCurrency, titleCase } from "@/utils/common";
@@ -169,7 +170,7 @@ const TransferPending = ({ bill, onTransfer }) => (
 const BillPlan = ({ bill, value, onChange, today, canPrompt, onPrompt, onTransfer, readOnlyPlan, editing = true }) => {
   const [label, tone] = DUE_BADGE[bill.dueState](bill);
   const owed = bill.outstanding >= 1;
-  const canTransfer = editing && onTransfer && owed && !bill.pendingTransfer;
+  const canTransfer = editing && onTransfer && owed && !bill.pendingTransfer && transfersLeft(bill) > 0;
   return (
     <div
       className={`rounded-xl border p-3 space-y-2.5 ${
@@ -535,26 +536,8 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
   const missing = toPlan.filter((b) => planMissing(b, planFor(b)));
   const setPlan = (billId, v) => setPlans((p) => ({ ...p, [billId]: v }));
 
-  // TransferBillModal works on POS bills (snake_case); the bill is mine.
-  const openTransfer = (b, mode) =>
-    setTransfer({
-      mode,
-      bill: {
-        id: b.id,
-        invoice_number: b.invoiceNumber,
-        customer_name: b.customerName,
-        owner_id: user?.id,
-        owner_user: { id: user?.id, name: user?.name },
-        pending_transfer: b.pendingTransfer
-          ? {
-              id: b.pendingTransfer.id,
-              to_user: b.pendingTransfer.toUser,
-              requested_by: b.pendingTransfer.requestedBy,
-              note: b.pendingTransfer.note,
-            }
-          : null,
-      },
-    });
+  // The bill is mine.
+  const openTransfer = (b, mode) => setTransfer({ mode, bill: toTransferBill(b, user) });
 
   // While waiting, refresh: payments may bring me back within my limit.
   useEffect(() => {

@@ -24,7 +24,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   repo.createBill.mockResolvedValue({ data: { id: BILL }, error: null });
   repo.findBillOwner.mockResolvedValue({ id: AMY, name: "Amy" });
-  repo.getBillOwnership.mockResolvedValue({ id: BILL, owner_id: ME, status: "open" });
+  repo.getBillOwnership.mockResolvedValue({ id: BILL, owner_id: ME, status: "open", transfer_count: 0, void_expired: false });
   repo.createOwnerTransfer.mockResolvedValue({ id: XFER, bill_id: BILL, from_owner: ME, to_owner: AMY, status: "pending" });
   repo.getOwnerTransfer.mockResolvedValue({
     id: XFER, bill_id: BILL, from_owner: ME, to_owner: AMY, requested_by: ME, status: "pending",
@@ -127,5 +127,50 @@ describe("accept / approve / reject / cancel", () => {
     const stranger = { ...waiter, userId: "66666666-6666-4666-8666-666666666666" };
     await expect(service.cancelOwnerTransfer(XFER, stranger)).rejects.toThrow("FORBIDDEN");
     await service.cancelOwnerTransfer(XFER, owner);
+  });
+});
+
+describe("transfer limit (3 per bill)", () => {
+  it("refuses a 4th transfer request and creates nothing", async () => {
+    repo.getBillOwnership.mockResolvedValue({ id: BILL, owner_id: ME, status: "open", transfer_count: 3 });
+    await expect(service.requestOwnerTransfer(BILL, { toUserId: AMY }, waiter)).rejects.toThrow("BILL_TRANSFER_LIMIT");
+    expect(repo.createOwnerTransfer).not.toHaveBeenCalled();
+  });
+
+  it("allows the 3rd transfer", async () => {
+    repo.getBillOwnership.mockResolvedValue({ id: BILL, owner_id: ME, status: "open", transfer_count: 2 });
+    await expect(service.requestOwnerTransfer(BILL, { toUserId: AMY }, waiter)).resolves.toMatchObject({ status: "pending" });
+  });
+
+  it("refuses to approve a pending transfer once the bill has used all 3", async () => {
+    repo.getBillOwnership.mockResolvedValue({ id: BILL, owner_id: ME, status: "open", transfer_count: 3 });
+    await expect(service.decideOwnerTransferAsOwner(XFER, true, {}, owner)).rejects.toThrow("BILL_TRANSFER_LIMIT");
+    expect(repo.decideOwnerTransfer).not.toHaveBeenCalled();
+  });
+
+  it("still lets a pending transfer be rejected or cancelled at the limit", async () => {
+    repo.getBillOwnership.mockResolvedValue({ id: BILL, owner_id: ME, status: "open", transfer_count: 3 });
+    await service.cancelOwnerTransfer(XFER, waiter);
+    expect(repo.decideOwnerTransfer).toHaveBeenCalledWith(expect.objectContaining({ decision: "cancelled" }));
+  });
+});
+
+describe("void window (24 hours)", () => {
+  it("refuses to void a bill more than 24 hours old, before touching stock or accounts", async () => {
+    repo.getBillOwnership.mockResolvedValue({ id: BILL, status: "open", void_expired: true });
+    await expect(service.voidBill(BILL, waiter, "mistake")).rejects.toThrow("BILL_VOID_TOO_OLD");
+    expect(repo.reverseBillSale).not.toHaveBeenCalled();
+    expect(repo.updateBillStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses the same through a status change to void", async () => {
+    repo.getBillOwnership.mockResolvedValue({ id: BILL, status: "open", void_expired: true });
+    await expect(service.updateStatus(BILL, { status: "void" }, waiter)).rejects.toThrow("BILL_VOID_TOO_OLD");
+    expect(repo.updateBillStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown bill", async () => {
+    repo.getBillOwnership.mockResolvedValue(null);
+    await expect(service.voidBill(BILL, waiter)).rejects.toThrow("BILL_NOT_FOUND");
   });
 });

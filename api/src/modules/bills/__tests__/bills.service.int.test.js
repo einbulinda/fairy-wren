@@ -12,6 +12,9 @@ jest.mock("../../mpesa/mpesa.repository", () => ({
 
 const mpesaRepo = require("../../mpesa/mpesa.repository");
 
+// A bill opened just now: still voidable.
+beforeEach(() => billsRepo.getBillOwnership.mockResolvedValue({ id: "bill-1", status: "open", void_expired: false }));
+
 describe("voidBill with M-Pesa allocations", () => {
   test("is blocked until allocations are reversed", async () => {
     mpesaRepo.billHasActiveAllocations.mockResolvedValueOnce(true);
