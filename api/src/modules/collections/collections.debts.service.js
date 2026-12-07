@@ -58,7 +58,9 @@ const emptyBuckets = () => ({
 /** A from/to range ('YYYY-MM-DD'), defaulting to the last `days` days. */
 function rangeOf(query, today, days = 30) {
   const to = DATE_RE.test(query.to || "") ? query.to : today;
-  const from = DATE_RE.test(query.from || "") ? query.from : addDays(to, -(days - 1));
+  // days "month": from the 1st of the end date's month
+  const fallback = days === "month" ? `${to.slice(0, 8)}01` : addDays(to, -(days - 1));
+  const from = DATE_RE.test(query.from || "") ? query.from : fallback;
   if (daysBetween(from, to) < 0) throw fail("COLLECTION_INVALID_RANGE", "The start date is after the end date");
   if (daysBetween(from, to) > MAX_RANGE_DAYS) throw fail("COLLECTION_INVALID_RANGE", "Choose at most a year");
   return { from, to };
@@ -308,7 +310,7 @@ exports.getPromiseReport = async (query = {}, context) => {
 exports.getCheckpointLog = async (query = {}, context) => {
   if (!isOwner(context)) throw fail("FORBIDDEN");
   const { business_date: today } = await repo.getClock();
-  const { from, to } = rangeOf(query, today, 14);
+  const { from, to } = rangeOf(query, today, "month"); // the current month by default
   const rows = await repo.listCheckpointLog({ from, to, limit: 2000 });
   return {
     from,

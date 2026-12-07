@@ -41,6 +41,21 @@ describe("owner only", () => {
   });
 });
 
+describe("checkpoint log", () => {
+  it("shows the current month by default", async () => {
+    repo.listCheckpointLog.mockResolvedValue([]);
+    const r = await debts.getCheckpointLog({}, OWNER);
+    expect(r).toMatchObject({ from: "2026-12-01", to: "2026-12-20" });
+    expect(repo.listCheckpointLog).toHaveBeenCalledWith(expect.objectContaining({ from: "2026-12-01", to: "2026-12-20" }));
+  });
+
+  it("keeps a range that was asked for", async () => {
+    repo.listCheckpointLog.mockResolvedValue([]);
+    const r = await debts.getCheckpointLog({ from: "2026-11-10", to: "2026-11-15" }, OWNER);
+    expect(r).toMatchObject({ from: "2026-11-10", to: "2026-11-15" });
+  });
+});
+
 describe("debts by staff member", () => {
   it("groups by owner, departed staff first, with due state and age buckets", async () => {
     repo.listOwedBills.mockResolvedValue([
