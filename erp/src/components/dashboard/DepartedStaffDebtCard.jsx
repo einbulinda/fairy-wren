@@ -4,7 +4,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useDepartedDebts } from "@/hooks/useStaffDebts";
 import { fmt } from "@/utils/formatters";
 
-/** Owners: bills still owed on staff who have left, linking to Staff Debts. Hidden when none. */
+/** Owners: bills still owed on staff who have left, linking to Pending Bills. Hidden when none. */
 const DepartedStaffDebtCard = () => {
   const { user } = useAuth();
   const { data } = useDepartedDebts(user?.role === "owner");

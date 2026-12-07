@@ -23,7 +23,7 @@ router.get("/recoveries/count", requireRole("owner"), controller.countRecoveries
 // :action = confirm | deducted | cancel (checked by the service)
 router.post("/recoveries/:id/:action", requireRole("owner"), controller.decideRecovery);
 
-// Debts, bad debts and reports (Owners; ERP → Staff Debts)
+// Debts, bad debts and reports (Owners; ERP → Pending Bills)
 router.get("/debts", requireRole("owner"), controller.getDebts);
 router.get("/debts/departed", requireRole("owner"), controller.getDepartedSummary);
 router.post("/bills/:id/write-off", requireRole("owner"), controller.writeOff);

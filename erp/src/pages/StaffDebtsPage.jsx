@@ -522,7 +522,7 @@ const PAGE_TABS = [
   { key: "write-offs", label: "Write-offs", icon: FileX2, Panel: WriteOffsPanel },
 ];
 
-/** Staff Debts (sidebar → Main, Owners only): open debt by staff member, bad debts, collection reports. */
+/** Pending Bills (sidebar → Main, Owners only): open debt by staff member, bad debts, collection reports. */
 const StaffDebtsPage = () => {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -533,7 +533,7 @@ const StaffDebtsPage = () => {
       <div className="flex flex-col items-center justify-center py-24 text-center text-surface-400">
         <ShieldAlert size={40} className="mb-3 text-surface-600" />
         <p className="text-white font-semibold">Owners only</p>
-        <p className="text-sm mt-1">Staff debts and write-offs are handled by the business owners.</p>
+        <p className="text-sm mt-1">Pending bills and write-offs are handled by the business owners.</p>
       </div>
     );
   }
@@ -541,7 +541,7 @@ const StaffDebtsPage = () => {
   return (
     <div className="space-y-5">
       <h1 className="text-xl font-bold text-white flex items-center gap-2">
-        <Wallet size={22} className="text-primary-400" /> Staff Debts
+        <Wallet size={22} className="text-primary-400" /> Pending Bills
       </h1>
       <div className="flex gap-2 flex-wrap">
         {PAGE_TABS.map((t) => (
