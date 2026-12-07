@@ -37,7 +37,7 @@ const navSections = [
       // Owners decide collection plans, transfers, recoveries; Owners and
       // Directors decide stock takes, goods receipts and exchanges
       { to: "/approvals", icon: ClipboardCheck, label: "Approvals", roles: INVENTORY_APPROVER_ROLES },
-      // Open debt by staff member, bad debts, collection reports
+      // Pending bills by staff member, bad debts, collection reports
       { to: "/debts", icon: Wallet, label: "Pending Bills", ownerOnly: true },
     ],
   },

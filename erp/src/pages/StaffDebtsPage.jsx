@@ -516,7 +516,7 @@ const WriteOffsPanel = () => {
    ====================================================== */
 
 const PAGE_TABS = [
-  { key: "debts", label: "Debts by staff", icon: Wallet, Panel: DebtsPanel },
+  { key: "debts", label: "Pending by staff", icon: Wallet, Panel: DebtsPanel },
   { key: "promises", label: "Promises kept", icon: CalendarCheck, Panel: PromisesPanel },
   { key: "checkpoints", label: "Daily checkpoints", icon: ClipboardList, Panel: CheckpointsPanel },
   { key: "write-offs", label: "Write-offs", icon: FileX2, Panel: WriteOffsPanel },
