@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { Fragment, useState } from "react";
 import {
   Loader2,
   Receipt,
@@ -16,7 +16,6 @@ import {
   X,
 } from "lucide-react";
 import { useZReport } from "@/hooks/useZReport";
-import { useZReportBills } from "@/hooks/useZReportBills";
 import { formatCurrency, titleCase } from "@/utils/common";
 import { localDateStr } from "@/utils/formatters";
 
@@ -57,7 +56,6 @@ const ZReportView = () => {
   const [outstandingModal, setOutstandingModal] = useState(null);
 
   const { data, loading } = useZReport(date);
-  const { bills: billsList, loading: billsLoading } = useZReportBills(date);
 
   const bills = data?.bills || {};
   const payments = data?.payments || [];
@@ -67,19 +65,10 @@ const ZReportView = () => {
   const voids = data?.voids || [];
   const outstanding = data?.outstanding || {};
 
-  const billsByPaymentType = useMemo(() => {
-    const map = {};
-    for (const bill of billsList) {
-      for (const pmt of bill.payments || []) {
-        const key = pmt.payment_type;
-        if (!map[key]) map[key] = [];
-        if (!map[key].find((b) => b.id === bill.id)) {
-          map[key].push(bill);
-        }
-      }
-    }
-    return map;
-  }, [billsList]);
+  // Payments cover everything collected that day, on any bill
+  const earlierCollected = payments.reduce((s, p) => s + Number(p.earlier_amount || 0), 0);
+  const shortDate = (d) =>
+    new Date(d + "T00:00:00").toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
 
   const fmtDate = (d) => {
     if (!d) return "";
@@ -211,11 +200,12 @@ const ZReportView = () => {
       </Section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Payment Breakdown */}
-        <Section title="Payments" icon={CreditCard}>
+        {/* Payment Breakdown: everything collected that day, on any bill */}
+        <Section title="Collections" icon={CreditCard}>
           {payments.length === 0 ? (
             <p className="text-gray-500 text-sm p-4">No payments</p>
           ) : (
+            <>
             <table className="w-full text-sm">
               <thead className="bg-gray-900/50">
                 <tr>
@@ -227,11 +217,10 @@ const ZReportView = () => {
               <tbody className="divide-y divide-gray-700/30">
                 {payments.map((p) => {
                   const isExpanded = expandedPaymentType === p.payment_type;
-                  const typeBills = billsByPaymentType[p.payment_type] || [];
+                  const typeBills = p.bills || [];
                   return (
-                    <>
+                    <Fragment key={p.payment_type}>
                       <tr
-                        key={p.payment_type}
                         className="hover:bg-gray-700/20 cursor-pointer select-none"
                         onClick={() => {
                           setExpandedPaymentType(isExpanded ? null : p.payment_type);
@@ -243,16 +232,19 @@ const ZReportView = () => {
                           {p.payment_type}
                         </td>
                         <td className="px-4 py-2 text-right text-gray-300 tabular-nums">{p.count}</td>
-                        <td className="px-4 py-2 text-right text-white font-medium tabular-nums">{fmt(p.total_amount)}</td>
+                        <td className="px-4 py-2 text-right text-white font-medium tabular-nums">
+                          {fmt(p.total_amount)}
+                          {Number(p.earlier_amount) > 0 && (
+                            <span className="block text-[10px] font-normal text-gray-500">
+                              {fmt(p.earlier_amount)} on earlier bills
+                            </span>
+                          )}
+                        </td>
                       </tr>
                       {isExpanded && (
-                        <tr key={`${p.payment_type}-expanded`}>
+                        <tr>
                           <td colSpan={3} className="bg-gray-900/60 px-0 py-0">
-                            {billsLoading ? (
-                              <div className="flex items-center gap-2 px-6 py-3 text-gray-400 text-xs">
-                                <Loader2 size={12} className="animate-spin" /> Loading bills…
-                              </div>
-                            ) : typeBills.length === 0 ? (
+                            {typeBills.length === 0 ? (
                               <p className="px-6 py-3 text-gray-500 text-xs">No bill detail available</p>
                             ) : (
                               <table className="w-full text-sm">
@@ -267,31 +259,30 @@ const ZReportView = () => {
                                 <tbody className="divide-y divide-gray-700/20">
                                   {typeBills.map((bill) => {
                                     const isBillExpanded = expandedBill === bill.id;
-                                    const billItems = (bill.rounds || []).flatMap((r) => r.round_items || []);
-                                    const billTotal = (bill.rounds || []).reduce(
-                                      (sum, r) => sum + (r.round_items || []).reduce((rs, i) => rs + i.quantity * i.price, 0),
-                                      0,
-                                    );
-                                    const billPayments = bill.payments || [];
-                                    const pmtAmount = billPayments.find((pmt) => pmt.payment_type === p.payment_type)?.amount ?? 0;
-                                    const totalPaid = billPayments.reduce((s, pmt) => s + (Number(pmt.amount) || 0), 0);
-                                    const outstanding = billTotal - totalPaid;
+                                    const billItems = bill.items || [];
+                                    const earlier = bill.bill_date < date;
                                     return (
-                                      <>
+                                      <Fragment key={bill.id}>
                                         <tr
-                                          key={bill.id}
                                           className="hover:bg-gray-800/60 cursor-pointer"
                                           onClick={() => setExpandedBill(isBillExpanded ? null : bill.id)}
                                         >
                                           <td className="px-6 py-2 text-gray-500">
                                             {isBillExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                           </td>
-                                          <td className="px-3 py-2 text-gray-200">{titleCase(bill.customer_name) || "—"}</td>
-                                          <td className="px-3 py-2 text-gray-400">{bill.created_by_user?.name || "—"}</td>
-                                          <td className={`px-3 py-2 text-right font-medium tabular-nums ${pmtColor(p.payment_type)}`}>{fmt(pmtAmount)}</td>
+                                          <td className="px-3 py-2 text-gray-200">
+                                            {titleCase(bill.customer) || "—"}
+                                            {earlier && (
+                                              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                                                bill of {shortDate(bill.bill_date)}
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="px-3 py-2 text-gray-400">{titleCase(bill.server) || "—"}</td>
+                                          <td className={`px-3 py-2 text-right font-medium tabular-nums ${pmtColor(p.payment_type)}`}>{fmt(bill.amount)}</td>
                                         </tr>
-                                        {isBillExpanded && billItems.length > 0 && (
-                                          <tr key={`${bill.id}-items`}>
+                                        {isBillExpanded && (
+                                          <tr>
                                             <td colSpan={4} className="px-10 py-2 bg-gray-900/80">
                                               <table className="w-full text-xs">
                                                 <thead>
@@ -304,9 +295,9 @@ const ZReportView = () => {
                                                 <tbody className="divide-y divide-gray-700/20">
                                                   {billItems.map((item, idx) => (
                                                     <tr key={idx}>
-                                                      <td className="py-1 text-gray-300">{item.product?.name || "—"}</td>
+                                                      <td className="py-1 text-gray-300">{item.name || "—"}</td>
                                                       <td className="py-1 text-right text-gray-400 tabular-nums">{item.quantity}</td>
-                                                      <td className="py-1 text-right text-white tabular-nums">{fmt(item.quantity * item.price)}</td>
+                                                      <td className="py-1 text-right text-white tabular-nums">{fmt(item.amount)}</td>
                                                     </tr>
                                                   ))}
                                                 </tbody>
@@ -314,21 +305,22 @@ const ZReportView = () => {
                                                   <tr className="border-t border-gray-600/50">
                                                     <td colSpan={3} className="pt-2 pb-1">
                                                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                                                        {billPayments.map((pmt) => (
+                                                        <span className="text-gray-500">Paid this day:</span>
+                                                        {(bill.paid_today || []).map((pmt) => (
                                                           <span key={pmt.payment_type} className={`font-semibold tabular-nums ${pmtColor(pmt.payment_type)}`}>
                                                             <span className="text-gray-500 font-normal capitalize">{pmt.payment_type}: </span>
                                                             {fmt(pmt.amount)}
                                                           </span>
                                                         ))}
-                                                        {outstanding > 0.005 && (
+                                                        {Number(bill.outstanding) > 0.005 && (
                                                           <span className="font-semibold tabular-nums text-amber-400">
                                                             <span className="text-gray-500 font-normal">Outstanding: </span>
-                                                            {fmt(outstanding)}
+                                                            {fmt(bill.outstanding)}
                                                           </span>
                                                         )}
                                                         <span className="font-semibold tabular-nums text-white ml-auto">
                                                           <span className="text-gray-500 font-normal">Bill Total: </span>
-                                                          {fmt(billTotal)}
+                                                          {fmt(bill.bill_total)}
                                                         </span>
                                                       </div>
                                                     </td>
@@ -338,7 +330,7 @@ const ZReportView = () => {
                                             </td>
                                           </tr>
                                         )}
-                                      </>
+                                      </Fragment>
                                     );
                                   })}
                                 </tbody>
@@ -347,11 +339,16 @@ const ZReportView = () => {
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   );
                 })}
               </tbody>
             </table>
+            <p className="px-4 py-2 text-[11px] text-gray-500 border-t border-gray-700/40">
+              Everything collected this day, on any bill
+              {earlierCollected > 0 && ` (${fmt(earlierCollected)} of it on bills from earlier days)`}.
+            </p>
+            </>
           )}
         </Section>
 

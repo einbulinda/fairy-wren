@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { Fragment, useState } from "react";
 import {
   Loader2,
   Receipt,
@@ -17,7 +17,6 @@ import {
   Smartphone,
 } from "lucide-react";
 import { useZReport } from "@/hooks/useZReport";
-import { useBills } from "@/hooks/useBills";
 import { fmtNumber as fmt, fmtDate, localDateStr } from "@/utils/formatters";
 import { dateInputCls } from "@/utils/constants";
 
@@ -124,7 +123,6 @@ const ZReportTab = () => {
   const [outstandingModal, setOutstandingModal] = useState(null); // 'added' | 'paid' | null
 
   const { data, isLoading } = useZReport(date);
-  const { data: billsData, isLoading: billsLoading } = useBills({ startDate: date, endDate: date });
 
   const bills = data?.bills || {};
   const payments = data?.payments || [];
@@ -134,20 +132,8 @@ const ZReportTab = () => {
   const voids = data?.voids || [];
   const outstanding = data?.outstanding || {};
 
-  const billsByPaymentType = useMemo(() => {
-    const allBills = billsData?.bills || [];
-    const map = {};
-    for (const bill of allBills) {
-      for (const pmt of bill.payments || []) {
-        const key = pmt.payment_type;
-        if (!map[key]) map[key] = [];
-        if (!map[key].find((b) => b.id === bill.id)) {
-          map[key].push(bill);
-        }
-      }
-    }
-    return map;
-  }, [billsData]);
+  // Payments cover everything collected that day, on any bill (bills listed per type)
+  const earlierCollected = payments.reduce((s, p) => s + Number(p.earlier_amount || 0), 0);
 
   const handlePrint = () => window.print();
 
@@ -272,8 +258,8 @@ const ZReportTab = () => {
       </Section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Payment Breakdown */}
-        <Section title="Payment Breakdown" icon={CreditCard}>
+        {/* Payment Breakdown: everything collected that day, on any bill */}
+        <Section title="Collections" icon={CreditCard}>
           {payments.length === 0 ? (
             <p className="text-surface-500 text-sm p-4">No payments recorded</p>
           ) : (
@@ -282,7 +268,7 @@ const ZReportTab = () => {
               <div className="md:hidden divide-y divide-surface-700/30">
                 {payments.map((p) => {
                   const isExpanded = expandedPaymentType === p.payment_type;
-                  const typeBills = billsByPaymentType[p.payment_type] || [];
+                  const typeBills = p.bills || [];
                   return (
                     <div key={p.payment_type}>
                       <button
@@ -301,29 +287,23 @@ const ZReportTab = () => {
                           </span>
                           <span className="text-xs text-surface-500">({p.count})</span>
                         </div>
-                        <span className="text-white font-semibold tabular-nums text-sm">{fmt(p.total_amount)}</span>
+                        <span className="text-right">
+                          <span className="block text-white font-semibold tabular-nums text-sm">{fmt(p.total_amount)}</span>
+                          {Number(p.earlier_amount) > 0 && (
+                            <span className="block text-[10px] text-surface-500">{fmt(p.earlier_amount)} on earlier bills</span>
+                          )}
+                        </span>
                       </button>
 
                       {isExpanded && (
                         <div className="bg-surface-900/40 px-3 pb-3 space-y-2">
-                          {billsLoading ? (
-                            <div className="flex items-center gap-2 py-3 text-surface-400 text-xs">
-                              <Loader2 size={12} className="animate-spin" /> Loading bills…
-                            </div>
-                          ) : typeBills.length === 0 ? (
+                          {typeBills.length === 0 ? (
                             <p className="text-surface-500 text-xs py-3">No bill detail available</p>
                           ) : (
                             typeBills.map((bill) => {
                               const isBillExpanded = expandedBill === bill.id;
-                              const billItems = (bill.rounds || []).flatMap((r) => r.round_items || []);
-                              const billTotal = (bill.rounds || []).reduce(
-                                (sum, r) => sum + (r.round_items || []).reduce((rs, i) => rs + i.quantity * i.price, 0),
-                                0,
-                              );
-                              const billPayments = bill.payments || [];
-                              const pmtAmount = billPayments.find((pmt) => pmt.payment_type === p.payment_type)?.amount ?? 0;
-                              const totalPaid = billPayments.reduce((s, pmt) => s + (Number(pmt.amount) || 0), 0);
-                              const billOutstanding = billTotal - totalPaid;
+                              const billItems = bill.items || [];
+                              const earlier = bill.bill_date < date;
                               return (
                                 <div key={bill.id} className="bg-surface-800/50 border border-surface-700/50 rounded-lg overflow-hidden">
                                   <button
@@ -335,50 +315,47 @@ const ZReportTab = () => {
                                         {isBillExpanded
                                           ? <ChevronDown size={12} className="text-surface-500 shrink-0" />
                                           : <ChevronRight size={12} className="text-surface-500 shrink-0" />}
-                                        <span className="text-sm font-medium text-white truncate">
-                                          {bill.customer_name || "Walk-in"}
-                                        </span>
+                                        <span className="text-sm font-medium text-white truncate">{bill.customer}</span>
                                       </div>
                                       <div className="flex gap-2 mt-0.5 text-xs text-surface-500 pl-4">
-                                        <span>{fmtDate(bill.created_at?.split("T")[0])}</span>
+                                        <span className={earlier ? "text-amber-300" : ""}>{fmtDate(bill.bill_date)}</span>
                                         {bill.invoice_number && <span className="font-mono">{bill.invoice_number}</span>}
-                                        {bill.created_by_user?.name && (
-                                          <span>· {bill.created_by_user.name}</span>
-                                        )}
+                                        {bill.server && <span>· {bill.server}</span>}
                                       </div>
                                     </div>
                                     <span className={`text-sm font-semibold tabular-nums shrink-0 ml-2 ${pmtColor(p.payment_type)}`}>
-                                      {fmt(pmtAmount)}
+                                      {fmt(bill.amount)}
                                     </span>
                                   </button>
 
-                                  {isBillExpanded && billItems.length > 0 && (
+                                  {isBillExpanded && (
                                     <div className="border-t border-surface-700/30 px-3 py-2 space-y-1.5 bg-surface-900/60">
                                       {billItems.map((item, idx) => (
                                         <div key={idx} className="flex items-center justify-between text-xs">
-                                          <span className="text-surface-300 truncate mr-2">{item.product?.name || "—"}</span>
+                                          <span className="text-surface-300 truncate mr-2">{item.name || "—"}</span>
                                           <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                                            <span className="text-surface-500">{item.quantity}×{fmt(item.price)}</span>
-                                            <span className="text-white font-medium">{fmt(item.quantity * item.price)}</span>
+                                            <span className="text-surface-500">×{item.quantity}</span>
+                                            <span className="text-white font-medium">{fmt(item.amount)}</span>
                                           </div>
                                         </div>
                                       ))}
                                       <div className="border-t border-surface-700/30 pt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                                        {billPayments.map((pmt) => (
+                                        <span className="text-surface-500">Paid this day:</span>
+                                        {(bill.paid_today || []).map((pmt) => (
                                           <span key={pmt.payment_type} className={`font-semibold tabular-nums ${pmtColor(pmt.payment_type)}`}>
                                             <span className="text-surface-500 font-normal capitalize">{pmt.payment_type}: </span>
                                             {fmt(pmt.amount)}
                                           </span>
                                         ))}
-                                        {billOutstanding > 0.005 && (
+                                        {Number(bill.outstanding) > 0.005 && (
                                           <span className="font-semibold tabular-nums text-amber-400">
                                             <span className="text-surface-500 font-normal">Outstanding: </span>
-                                            {fmt(billOutstanding)}
+                                            {fmt(bill.outstanding)}
                                           </span>
                                         )}
                                         <span className="font-semibold tabular-nums text-white ml-auto">
                                           <span className="text-surface-500 font-normal">Total: </span>
-                                          {fmt(billTotal)}
+                                          {fmt(bill.bill_total)}
                                         </span>
                                       </div>
                                     </div>
@@ -394,7 +371,7 @@ const ZReportTab = () => {
                 })}
               </div>
 
-              {/* Desktop: original table */}
+              {/* Desktop: table */}
               <div className="hidden md:block">
                 <table className="w-full text-sm">
                   <thead className="bg-surface-900/50">
@@ -407,11 +384,10 @@ const ZReportTab = () => {
                   <tbody className="divide-y divide-surface-700/30">
                     {payments.map((p) => {
                       const isExpanded = expandedPaymentType === p.payment_type;
-                      const typeBills = billsByPaymentType[p.payment_type] || [];
+                      const typeBills = p.bills || [];
                       return (
-                        <>
+                        <Fragment key={p.payment_type}>
                           <tr
-                            key={p.payment_type}
                             className="hover:bg-surface-700/20 cursor-pointer select-none"
                             onClick={() => {
                               setExpandedPaymentType(isExpanded ? null : p.payment_type);
@@ -423,16 +399,19 @@ const ZReportTab = () => {
                               {p.payment_type}
                             </td>
                             <td className="px-4 py-2 text-right text-surface-300 tabular-nums">{p.count}</td>
-                            <td className="px-4 py-2 text-right text-white font-medium tabular-nums">{fmt(p.total_amount)}</td>
+                            <td className="px-4 py-2 text-right text-white font-medium tabular-nums">
+                              {fmt(p.total_amount)}
+                              {Number(p.earlier_amount) > 0 && (
+                                <span className="block text-[10px] font-normal text-surface-500">
+                                  {fmt(p.earlier_amount)} on earlier bills
+                                </span>
+                              )}
+                            </td>
                           </tr>
                           {isExpanded && (
-                            <tr key={`${p.payment_type}-expanded`}>
+                            <tr>
                               <td colSpan={3} className="bg-surface-900/60 px-0 py-0">
-                                {billsLoading ? (
-                                  <div className="flex items-center gap-2 px-6 py-3 text-surface-400 text-xs">
-                                    <Loader2 size={12} className="animate-spin" /> Loading bills…
-                                  </div>
-                                ) : typeBills.length === 0 ? (
+                                {typeBills.length === 0 ? (
                                   <p className="px-6 py-3 text-surface-500 text-xs">No bill detail available</p>
                                 ) : (
                                   <table className="w-full text-sm">
@@ -440,7 +419,7 @@ const ZReportTab = () => {
                                       <tr className="border-b border-surface-700/40">
                                         <th className="px-6 py-2 text-left text-xs font-semibold text-surface-500 uppercase w-4"></th>
                                         <th className="px-3 py-2 text-left text-xs font-semibold text-surface-500 uppercase">Customer</th>
-                                        <th className="px-3 py-2 text-left text-xs font-semibold text-surface-500 uppercase">Date</th>
+                                        <th className="px-3 py-2 text-left text-xs font-semibold text-surface-500 uppercase">Bill date</th>
                                         <th className="px-3 py-2 text-left text-xs font-semibold text-surface-500 uppercase">Server</th>
                                         <th className="px-3 py-2 text-right text-xs font-semibold text-surface-500 uppercase">Amount</th>
                                       </tr>
@@ -448,19 +427,11 @@ const ZReportTab = () => {
                                     <tbody className="divide-y divide-surface-700/20">
                                       {typeBills.map((bill) => {
                                         const isBillExpanded = expandedBill === bill.id;
-                                        const billItems = (bill.rounds || []).flatMap((r) => r.round_items || []);
-                                        const billTotal = (bill.rounds || []).reduce(
-                                          (sum, r) => sum + (r.round_items || []).reduce((rs, i) => rs + i.quantity * i.price, 0),
-                                          0,
-                                        );
-                                        const billPayments = bill.payments || [];
-                                        const pmtAmount = billPayments.find((pmt) => pmt.payment_type === p.payment_type)?.amount ?? 0;
-                                        const totalPaid = billPayments.reduce((s, pmt) => s + (Number(pmt.amount) || 0), 0);
-                                        const billOutstanding = billTotal - totalPaid;
+                                        const billItems = bill.items || [];
+                                        const earlier = bill.bill_date < date;
                                         return (
-                                          <>
+                                          <Fragment key={bill.id}>
                                             <tr
-                                              key={bill.id}
                                               className="hover:bg-surface-800/60 cursor-pointer"
                                               onClick={() => setExpandedBill(isBillExpanded ? null : bill.id)}
                                             >
@@ -468,15 +439,17 @@ const ZReportTab = () => {
                                                 {isBillExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                               </td>
                                               <td className="px-3 py-2 text-surface-200">
-                                                {bill.customer_name || "—"}
+                                                {bill.customer}
                                                 {bill.invoice_number && <span className="ml-2 text-xs font-mono text-surface-500">{bill.invoice_number}</span>}
                                               </td>
-                                              <td className="px-3 py-2 text-surface-400 tabular-nums">{fmtDate(bill.created_at?.split("T")[0])}</td>
-                                              <td className="px-3 py-2 text-surface-400">{bill.created_by_user?.name || "—"}</td>
-                                              <td className={`px-3 py-2 text-right font-medium tabular-nums ${pmtColor(p.payment_type)}`}>{fmt(pmtAmount)}</td>
+                                              <td className={`px-3 py-2 tabular-nums ${earlier ? "text-amber-300" : "text-surface-400"}`}>
+                                                {fmtDate(bill.bill_date)}
+                                              </td>
+                                              <td className="px-3 py-2 text-surface-400">{bill.server || "—"}</td>
+                                              <td className={`px-3 py-2 text-right font-medium tabular-nums ${pmtColor(p.payment_type)}`}>{fmt(bill.amount)}</td>
                                             </tr>
-                                            {isBillExpanded && billItems.length > 0 && (
-                                              <tr key={`${bill.id}-items`}>
+                                            {isBillExpanded && (
+                                              <tr>
                                                 <td colSpan={5} className="px-10 py-2 bg-surface-900/80">
                                                   <table className="w-full text-xs">
                                                     <thead>
@@ -489,9 +462,9 @@ const ZReportTab = () => {
                                                     <tbody className="divide-y divide-surface-700/20">
                                                       {billItems.map((item, idx) => (
                                                         <tr key={idx}>
-                                                          <td className="py-1 text-surface-300">{item.product?.name || "—"}</td>
+                                                          <td className="py-1 text-surface-300">{item.name || "—"}</td>
                                                           <td className="py-1 text-right text-surface-400 tabular-nums">{item.quantity}</td>
-                                                          <td className="py-1 text-right text-white tabular-nums">{fmt(item.quantity * item.price)}</td>
+                                                          <td className="py-1 text-right text-white tabular-nums">{fmt(item.amount)}</td>
                                                         </tr>
                                                       ))}
                                                     </tbody>
@@ -499,21 +472,22 @@ const ZReportTab = () => {
                                                       <tr className="border-t border-surface-600/50">
                                                         <td colSpan={3} className="pt-2 pb-1">
                                                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                                                            {billPayments.map((pmt) => (
+                                                            <span className="text-surface-500">Paid this day:</span>
+                                                            {(bill.paid_today || []).map((pmt) => (
                                                               <span key={pmt.payment_type} className={`font-semibold tabular-nums ${pmtColor(pmt.payment_type)}`}>
                                                                 <span className="text-surface-500 font-normal capitalize">{pmt.payment_type}: </span>
                                                                 {fmt(pmt.amount)}
                                                               </span>
                                                             ))}
-                                                            {billOutstanding > 0.005 && (
+                                                            {Number(bill.outstanding) > 0.005 && (
                                                               <span className="font-semibold tabular-nums text-amber-400">
                                                                 <span className="text-surface-500 font-normal">Outstanding: </span>
-                                                                {fmt(billOutstanding)}
+                                                                {fmt(bill.outstanding)}
                                                               </span>
                                                             )}
                                                             <span className="font-semibold tabular-nums text-white ml-auto">
                                                               <span className="text-surface-500 font-normal">Bill Total: </span>
-                                                              {fmt(billTotal)}
+                                                              {fmt(bill.bill_total)}
                                                             </span>
                                                           </div>
                                                         </td>
@@ -523,7 +497,7 @@ const ZReportTab = () => {
                                                 </td>
                                               </tr>
                                             )}
-                                          </>
+                                          </Fragment>
                                         );
                                       })}
                                     </tbody>
@@ -532,12 +506,16 @@ const ZReportTab = () => {
                               </td>
                             </tr>
                           )}
-                        </>
+                        </Fragment>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
+              <p className="px-4 py-2 text-[11px] text-surface-500 border-t border-surface-700/40">
+                Everything collected this day, on any bill
+                {earlierCollected > 0 && ` (${fmt(earlierCollected)} of it on bills from earlier days, dated in amber)`}.
+              </p>
             </>
           )}
         </Section>
