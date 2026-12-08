@@ -287,7 +287,7 @@ const PaymentModal = ({
 
               {currentMethod === "mpesa" && requireIpn && (
                 <p className="text-xs text-yellow-300">
-                  M-Pesa must be matched to a payment received from KCB. If it's not showing yet, wait a few seconds and refresh.
+                  M-Pesa must be matched to a payment received on the KCB M-Pesa Till. If it's not showing yet, wait a few seconds and refresh.
                 </p>
               )}
 

@@ -361,7 +361,9 @@ exports.payTips = async ({ recipientId, amount, accountId, userId, notes }) => {
 /**
  * Z-report section for one EAT calendar day.
  * - received: notifications that arrived that day and what became of them (current state)
- * - payments: confirmed M-Pesa payments on that day's bills, IPN-backed vs typed manually
+ * - payments: confirmed M-Pesa payments made that day, on any bill (old debts
+ *   collected that day included): matched to a KCB payment, split into STK
+ *   prompts and till notifications (IPN), vs typed by hand
  * - openNow: everything still unmatched / on deposit right now (any day)
  */
 exports.getDaySummary = async (date) => {
@@ -382,15 +384,20 @@ exports.getDaySummary = async (date) => {
       [date],
     ),
     pool.query(
-      `SELECT COALESCE(SUM(p.amount) FILTER (WHERE ipn.payment_id IS NOT NULL), 0) AS ipn_amount,
-              COUNT(*) FILTER (WHERE ipn.payment_id IS NOT NULL)                   AS ipn_count,
-              COALESCE(SUM(p.amount) FILTER (WHERE ipn.payment_id IS NULL), 0)     AS manual_amount,
-              COUNT(*) FILTER (WHERE ipn.payment_id IS NULL)                       AS manual_count
+      `SELECT COALESCE(SUM(p.amount) FILTER (WHERE m.payment_id IS NOT NULL), 0)   AS ipn_amount,
+              COUNT(*) FILTER (WHERE m.payment_id IS NOT NULL)                     AS ipn_count,
+              COALESCE(SUM(p.amount) FILTER (WHERE m.is_stk), 0)                   AS stk_amount,
+              COUNT(*) FILTER (WHERE m.is_stk)                                     AS stk_count,
+              COALESCE(SUM(p.amount) FILTER (WHERE m.payment_id IS NULL), 0)       AS manual_amount,
+              COUNT(*) FILTER (WHERE m.payment_id IS NULL)                         AS manual_count
        FROM payments p
-       JOIN bills b ON b.id = p.bill_id
-       LEFT JOIN (SELECT DISTINCT payment_id FROM mpesa_allocations
-                  WHERE payment_id IS NOT NULL AND reversed_at IS NULL) ipn ON ipn.payment_id = p.id
-       WHERE b.created_at::date = $1::date
+       LEFT JOIN (SELECT al.payment_id,
+                         bool_or(t.source = 'kcb_stk' OR t.stk_request_id IS NOT NULL) AS is_stk
+                  FROM mpesa_allocations al
+                  JOIN mpesa_transactions t ON t.id = al.mpesa_transaction_id
+                  WHERE al.payment_id IS NOT NULL AND al.reversed_at IS NULL
+                  GROUP BY al.payment_id) m ON m.payment_id = p.id
+       WHERE (p.created_at AT TIME ZONE 'Africa/Nairobi')::date = $1::date
          AND p.payment_type = 'mpesa'
          AND p.status = 'confirmed'`,
       [date],

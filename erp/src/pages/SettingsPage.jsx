@@ -190,7 +190,7 @@ const CAPABILITIES = [
   {
     key: "allocate_mpesa",
     label: "Match M-Pesa Payments",
-    description: "POS: sees M-Pesa payments received from KCB and matches them to bills, tips or deposits (confirmed immediately)",
+    description: "POS: sees payments received on the KCB M-Pesa Till and matches them to bills, tips or deposits (confirmed immediately)",
   },
   {
     key: "send_mpesa_stk",

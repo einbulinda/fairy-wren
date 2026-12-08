@@ -597,7 +597,13 @@ exports.getDaySummary = async (date) => {
       unmatchedCount: num(received.unmatched_count),
     },
     payments: {
+      // matched to a KCB payment (STK prompt or till notification)
       ipn: { count: num(payments.ipn_count), amount: num(payments.ipn_amount) },
+      stk: { count: num(payments.stk_count), amount: num(payments.stk_amount) },
+      till: {
+        count: num(payments.ipn_count) - num(payments.stk_count),
+        amount: Math.round((num(payments.ipn_amount) - num(payments.stk_amount)) * 100) / 100,
+      },
       manual: { count: num(payments.manual_count), amount: num(payments.manual_amount) },
     },
     openNow: {

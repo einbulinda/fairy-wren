@@ -58,16 +58,19 @@ const Row = ({ label, value, tone = "text-white", sub }) => (
   </div>
 );
 
-/** M-Pesa received through KCB that day, typed vs matched M-Pesa, and what's still open. */
+/**
+ * M-Pesa received on the KCB M-Pesa Till that day, M-Pesa collected that day on any bill
+ * (STK prompts and till IPNs matched, vs typed by hand), and what's still open.
+ */
 const MpesaZSection = ({ mpesa }) => {
   const { received, payments, openNow } = mpesa;
   const totalMpesa = payments.ipn.amount + payments.manual.amount;
   return (
-    <Section title="M-Pesa" icon={Smartphone}>
+    <Section title="KCB M-Pesa Till" icon={Smartphone}>
       <div className="p-4 space-y-4">
         <div>
           <p className="text-[11px] font-semibold text-surface-500 uppercase tracking-wider mb-1">
-            Received from KCB · {received.count} payment{received.count === 1 ? "" : "s"}
+            Received on KCB M-Pesa Till · {received.count} payment{received.count === 1 ? "" : "s"}
           </p>
           <Row label="Total received" value={received.amount} />
           <Row label="Kept as tips" value={received.tips} tone="text-amber-300" />
@@ -81,12 +84,18 @@ const MpesaZSection = ({ mpesa }) => {
         </div>
         <div className="border-t border-surface-700/50 pt-3">
           <p className="text-[11px] font-semibold text-surface-500 uppercase tracking-wider mb-1">
-            M-Pesa on this day's bills
+            M-Pesa collected this day · any bill
           </p>
-          <Row label="Matched to KCB payment" sub={`${payments.ipn.count} line${payments.ipn.count === 1 ? "" : "s"}`} value={payments.ipn.amount} tone="text-emerald-400" />
+          <Row label="Matched to KCB M-Pesa Till" sub={`${payments.ipn.count} line${payments.ipn.count === 1 ? "" : "s"}`} value={payments.ipn.amount} tone="text-emerald-400" />
+          {payments.stk && (
+            <div className="pl-4 border-l border-surface-700/60 ml-1">
+              <Row label="STK prompts" sub={`${payments.stk.count} line${payments.stk.count === 1 ? "" : "s"}`} value={payments.stk.amount} tone="text-emerald-300" />
+              <Row label="Paid directly to the till (IPN)" sub={`${payments.till.count} line${payments.till.count === 1 ? "" : "s"}`} value={payments.till.amount} tone="text-emerald-300" />
+            </div>
+          )}
           <Row
             label="Typed by hand"
-            sub={`${payments.manual.count} line${payments.manual.count === 1 ? "" : "s"} · not verified against KCB`}
+            sub={`${payments.manual.count} line${payments.manual.count === 1 ? "" : "s"} · not verified against KCB M-Pesa Till`}
             value={payments.manual.amount}
             tone={payments.manual.amount > 0 ? "text-amber-300" : "text-surface-400"}
           />

@@ -43,7 +43,7 @@ const MpesaPage = () => {
         <div className="lg:mr-auto">
           <h1 className="text-xl font-bold text-white">M-Pesa Payments</h1>
           <p className="text-sm text-surface-400 mt-0.5">
-            Payments received through KCB, what they were matched to, deposits and staff tips
+            Payments received on the KCB M-Pesa Till, what they were matched to, deposits and staff tips
           </p>
         </div>
         <RequireIpnSetting />
@@ -155,7 +155,7 @@ const RequireIpnSetting = () => {
           <p className="text-sm font-medium text-white">Only accept matched M-Pesa</p>
           <p className="text-xs text-surface-400 mt-0.5">
             {on
-              ? "On. The POS only accepts M-Pesa matched to a payment received from KCB."
+              ? "On. The POS only accepts M-Pesa matched to a payment received on the KCB M-Pesa Till."
               : "Off. Cashiers can still type an M-Pesa amount by hand (needs confirmation)."}
           </p>
         </div>
@@ -175,7 +175,7 @@ const RequireIpnSetting = () => {
       {confirming && (
         <div className="mt-3 space-y-2">
           <p className="text-xs text-amber-300">
-            Turn this on only once KCB notifications arrive reliably. If they stop, cashiers can't take M-Pesa until you turn it off.
+            Turn this on only once KCB M-Pesa Till notifications arrive reliably. If they stop, cashiers can't take M-Pesa until you turn it off.
           </p>
           <div className="flex gap-2">
             <button onClick={() => save(true)} disabled={update.isPending}
