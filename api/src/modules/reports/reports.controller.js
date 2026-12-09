@@ -1,4 +1,5 @@
 const reportsService = require("./reports.service");
+const executiveService = require("./executive.service");
 
 /**
  * Controller class for reports endpoints
@@ -39,6 +40,19 @@ class ReportsController {
     // Log unexpected errors
     console.error("Reports Controller Error:", err);
     next(err);
+  }
+
+  /**
+   * Executive dashboard for a month (default: the current one)
+   * GET /api/reports/executive?month=YYYY-MM
+   */
+  async getExecutive(req, res, next) {
+    try {
+      const data = await executiveService.getExecutive(req.query);
+      res.status(200).json({ data, success: true, meta: { month: data.month } });
+    } catch (err) {
+      this.handleError(err, res, next);
+    }
   }
 
   /**

@@ -13,6 +13,11 @@ const { requirePermission } = require("../../middleware/rbac.middleware");
  *   view_reports  — all other reports (owner only by default; owner-grantable)
  */
 
+// Executive dashboard: where the business stands this month and what needs attention
+router.get("/executive", requirePermission("view_reports"), (req, res, next) =>
+  reportsController.getExecutive(req, res, next)
+);
+
 // Get all dashboard metrics in a single request (recommended for dashboard pages)
 router.get("/dashboard", requirePermission("view_reports"), (req, res, next) =>
   reportsController.getDashboardMetrics(req, res, next)

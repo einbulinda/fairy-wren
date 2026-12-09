@@ -31,6 +31,26 @@
 }
 
 /*
+ * Chart colours (dashboard). One series hue, chosen per mode; status colours
+ * are reserved for state and always shown with an icon and a label.
+ */
+:root {
+  --viz-series: #338ced;
+  --viz-good: #0aac23;
+  --viz-warning: #fbb315;
+  --viz-serious: #f18a59;
+  --viz-critical: #dc3c3d;
+}
+:root:not(.dark) {
+  --viz-series: #257de0;
+  /* Deeper status steps so icons hold 3:1 against white cards */
+  --viz-good: #0a8f1f;
+  --viz-warning: #b7791f;
+  --viz-serious: #d9622b;
+  --viz-critical: #d03334;
+}
+
+/*
  * Light-mode overrides
  * When .dark is NOT on <html>, swap the surface scale so dark-themed
  * utilities render with light colors. text-white becomes dark text.

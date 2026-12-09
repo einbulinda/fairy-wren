@@ -1,809 +1,633 @@
-import { useState, useMemo } from "react";
-import { useDashboardMetrics } from "@/hooks/useDashboardMetrics";
-import { useAuth } from "@/hooks/useAuth";
+/**
+ * Business pulse: one screen for the owners. Where the month stands against
+ * target and last month, what needs attention (ranked by money at stake), and
+ * the patterns behind the numbers. Every figure comes from /reports/executive,
+ * so the definitions live in one place on the server.
+ */
 import { Link, useSearchParams } from "react-router";
-import LoadingSpinner from "@/components/shared/LoadingSpinner";
-import DecisionSupportPanel from "@/components/dashboard/DecisionSupportPanel";
-import QuickActionModal from "@/components/dashboard/QuickActionModal";
-import SalesTrendChart from "@/components/dashboard/SalesTrendChart";
-import OutstandingBillsTable from "@/components/dashboard/OutstandingBillsTable";
-import TopSellingProducts from "@/components/dashboard/TopSellingProducts";
-import CategorySalesTable from "@/components/dashboard/CategorySalesTable";
-import DepartedStaffDebtCard from "@/components/dashboard/DepartedStaffDebtCard";
-
-import toast from "react-hot-toast";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import {
-  DollarSign,
-  FileText,
-  Calendar,
-  Package,
-  Receipt,
-  TrendingUp,
-  Wallet,
-  AlertTriangle,
-  Target,
-  Lightbulb,
-  LayoutDashboard,
-  BarChart3,
-  Users,
-  Zap,
-  ArrowUpRight,
-  ShoppingCart,
-  Settings,
-  RefreshCw,
-  Info,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer, Cell,
+} from "recharts";
+import {
+  AlertOctagon, AlertTriangle, AlertCircle, CheckCircle2, ChevronRight, RefreshCw,
+  ArrowUpRight, ArrowDownRight, Settings, PackageX, ChevronLeft,
 } from "lucide-react";
+import LoadingSpinner from "@/components/shared/LoadingSpinner";
+import { fetchExecutive } from "@/services/reports.service";
 
-const MONTHS = [
-  "January","February","March","April","May","June",
-  "July","August","September","October","November","December",
-];
+// ── formatting ───────────────────────────────────────────────────────────────
+const kes = (v) => `KSh ${Math.round(v || 0).toLocaleString("en-KE")}`;
+const kesShort = (v) => {
+  const a = Math.abs(v || 0);
+  if (a >= 1e6) return `${(v / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M`;
+  if (a >= 1e3) return `${Math.round(v / 1e3)}k`;
+  return String(Math.round(v || 0));
+};
+const monthName = (ym, month = "long") =>
+  new Date(`${ym}-01T00:00:00`).toLocaleDateString("en-GB", { month, year: month === "long" ? "numeric" : undefined });
+const dayName = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const currentMonth = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+const hourLabel = (h) => `${((h + 11) % 12) + 1}${h < 12 ? "am" : "pm"}`;
+const PAYMENT_LABEL = { cash: "Cash", mpesa: "M-Pesa", card: "Card", bank: "Bank", bank_transfer: "Bank transfer", cheque: "Cheque" };
 
-const isoDate = (d) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// Chart colours come from CSS variables, so they follow light and dark mode.
+const SERIES = "var(--viz-series)";
+const MUTED = "var(--color-surface-600)";
+const GRID = "var(--color-surface-700)";
+const AXIS = { fill: "var(--color-surface-400)", fontSize: 11 };
 
-const TABS = [
-  { id: "executive",   label: "Executive",   short: "Overview", icon: LayoutDashboard },
-  { id: "financial",   label: "Financial",   short: "Finance",  icon: DollarSign },
-  { id: "operations",  label: "Operations",  short: "Ops",      icon: Zap },
-  { id: "collections", label: "Collections", short: "Bills",    icon: FileText },
-];
+const SEVERITY = {
+  critical: { label: "Critical", icon: AlertOctagon, color: "var(--viz-critical)" },
+  serious: { label: "Serious", icon: AlertTriangle, color: "var(--viz-serious)" },
+  warning: { label: "Watch", icon: AlertCircle, color: "var(--viz-warning)" },
+};
 
-const DashboardPage = () => {
-  useAuth();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get("tab") || "executive";
-  const [modalType, setModalType] = useState(null);
-  const today = new Date();
-  const [selectedMonth, setSelectedMonth] = useState(today.getMonth());
-  const [selectedYear, setSelectedYear] = useState(today.getFullYear());
-  const [collectionsStart, setCollectionsStart] = useState(() =>
-    isoDate(new Date(today.getFullYear(), today.getMonth(), 1)),
-  );
-  const [collectionsEnd, setCollectionsEnd] = useState(() => isoDate(today));
+// ── building blocks ──────────────────────────────────────────────────────────
+// Solid surface: white on the grey page in light mode, slate in dark mode.
+const SURFACE = "bg-surface-900 border border-surface-700/70 rounded-xl shadow-sm";
 
-  const years = useMemo(() => {
-    const currentYear = new Date().getFullYear();
-    return Array.from({ length: 5 }, (_, i) => currentYear - i);
-  }, []);
-
-  const dateRange = useMemo(() => {
-    const firstDay = new Date(selectedYear, selectedMonth, 1);
-    const lastDay = new Date(selectedYear, selectedMonth + 1, 0);
-    const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    return { startDate: fmt(firstDay), endDate: fmt(lastDay) };
-  }, [selectedMonth, selectedYear]);
-
-  const { data, isLoading, error } = useDashboardMetrics(dateRange);
-
-  // Collections tab — date-filtered outstanding bills (must be before early returns)
-  const collectionsFiltered = useMemo(() => {
-    const start = new Date(collectionsStart + "T00:00:00");
-    const end = new Date(collectionsEnd + "T23:59:59");
-    return (data?.outstandingBills || []).filter((b) => {
-      const d = new Date(b.created_at);
-      return d >= start && d <= end;
-    });
-  }, [data?.outstandingBills, collectionsStart, collectionsEnd]);
-
-  const collectionsStats = useMemo(() => {
-    const now = new Date();
-    const net = (b) => Number(b.bill_total) - Number(b.paid_amount || 0);
-    const critical = collectionsFiltered.filter(
-      (b) => Math.ceil((now - new Date(b.created_at)) / (1000 * 60 * 60 * 24)) > 30,
-    );
-    const overdue = collectionsFiltered.filter((b) => {
-      const days = Math.ceil((now - new Date(b.created_at)) / (1000 * 60 * 60 * 24));
-      return days > 7 && days <= 30;
-    });
-    return {
-      totalOutstanding: collectionsFiltered.reduce((s, b) => s + net(b), 0),
-      criticalAmount: critical.reduce((s, b) => s + net(b), 0),
-      criticalCount: critical.length,
-      overdueAmount: overdue.reduce((s, b) => s + net(b), 0),
-      count: collectionsFiltered.length,
-    };
-  }, [collectionsFiltered]);
-
-  if (error) toast.error(error.message || "Failed to load dashboard");
-  if (isLoading) return <LoadingSpinner message="Loading Dashboard..." />;
-
-  const metrics = data || {};
-
-  // Core calculations
-  const revenue = metrics.totalRevenue || 0;
-  const targetRevenue = metrics.targetRevenue || revenue * 1.1;
-  const targetAchievement = targetRevenue > 0 ? (revenue / targetRevenue) * 100 : 0;
-  const cogs = metrics.cogs || 0;
-  const grossProfit = revenue - cogs;
-  const grossMargin = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
-  const targetGrossMargin = metrics.targetGrossMargin || metrics.grossMarginTarget || 35;
-  const cashPosition = (metrics.cashPosition || 0) + (metrics.bankBalance || 0);
-  const outstandingAmount = metrics.outstandingBills?.reduce(
-    (sum, b) => sum + (Number(b.bill_total) - Number(b.paid_amount || 0)), 0
-  ) || 0;
-  
-  // Inventory alerts count
-  const stockItems = metrics.stockItems || [];
-  const outOfStock = stockItems.filter((s) => s.current_stock <= 0).length;
-  const lowStock = stockItems.filter((s) => s.current_stock > 0 && s.reorder_level > 0 && s.current_stock <= s.reorder_level).length;
-  
-  // Dead / slow stock from movement analysis
-  const movementData = metrics.movementAnalysis || [];
-  const deadStockCount = movementData.filter(
-    (m) => (m.movement_category === "NON_MOVING" || m.movement_category === "SLOW") && m.current_stock > 0,
-  ).length;
-
-  // Critical bills (used by executive tab)
-  const criticalBills = (metrics.outstandingBills || []).filter((b) => {
-    const days = Math.ceil((new Date() - new Date(b.created_at)) / (1000 * 60 * 60 * 24));
-    return days > 30;
-  }).length;
-
-  // Target metadata
-  const targetsAutoGenerated = metrics.targetsAutoGenerated;
-  const targetsUnsaved = metrics.targetsUnsaved;
-
-  // Quick action handlers
-  const openModal = (type) => setModalType(type);
-  const closeModal = () => setModalType(null);
-
-  // ===== EXECUTIVE TAB =====
-  const renderExecutiveTab = () => (
-    <div className="space-y-4">
-      {/* Auto-Generated Target Warning */}
-      {(targetsAutoGenerated || targetsUnsaved) && (
-        <div className="flex items-start gap-3 p-3 bg-orange-500/10 border border-orange-500/30 rounded-xl">
-          <Info size={18} className="text-orange-400 mt-0.5" />
-          <div className="flex-1">
-            <p className="text-sm text-orange-400 font-medium">
-              Targets Auto-Generated
-            </p>
-            <p className="text-xs text-surface-400 mt-1">
-              Current targets are calculated as <span className="text-orange-400">Previous Month + 10%</span>. 
-              Configure custom targets for more accurate tracking.
-            </p>
-          </div>
-          <Link
-            to="/settings"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 text-xs rounded-lg transition-colors"
-          >
-            <Settings size={12} />
-            Configure
-          </Link>
-        </div>
-      )}
-
-      <DepartedStaffDebtCard />
-
-      {/* Critical Alerts - Always visible */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <Lightbulb size={16} className="text-primary-400" />
-            <h2 className="text-sm font-semibold text-white uppercase tracking-wider">Action Required</h2>
-          </div>
-          <DecisionSupportPanel data={metrics} />
-        </div>
-
-        {/* Target Progress */}
-        <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <Target size={16} className="text-primary-400" />
-              <h2 className="text-sm font-semibold text-white">Monthly Target</h2>
-            </div>
-            <div className="flex items-center gap-2">
-              {targetsAutoGenerated && (
-                <span className="text-[10px] px-1.5 py-0.5 bg-orange-500/20 text-orange-400 rounded" title="Auto-calculated">
-                  Auto
-                </span>
-              )}
-              <Link
-                to="/settings"
-                className="p-1 text-surface-500 hover:text-primary-400 transition-colors"
-                title="Edit targets"
-              >
-                <Settings size={14} />
-              </Link>
-            </div>
-          </div>
-          
-          {/* Circular Progress */}
-          <div className="flex items-center justify-center py-2">
-            <div className="relative w-28 h-28">
-              <svg className="w-full h-full transform -rotate-90">
-                <circle cx="56" cy="56" r="48" stroke="currentColor" strokeWidth="10" fill="transparent" className="text-surface-800" />
-                <circle cx="56" cy="56" r="48" stroke="currentColor" strokeWidth="10" fill="transparent"
-                  strokeDasharray={301.59}
-                  strokeDashoffset={301.59 - (301.59 * Math.min(targetAchievement, 100)) / 100}
-                  className={targetAchievement >= 100 ? "text-emerald-400" : targetAchievement >= 70 ? "text-primary-400" : "text-orange-400"}
-                  strokeLinecap="round"
-                />
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-xl font-bold text-white">{targetAchievement.toFixed(0)}%</span>
-                <span className="text-[10px] text-surface-500">of target</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2 mt-2">
-            <div className="flex justify-between text-xs">
-              <span className="text-surface-500">Target</span>
-              <span className="text-white">KES {(targetRevenue/1000).toFixed(0)}k</span>
-            </div>
-            <div className="flex justify-between text-xs">
-              <span className="text-surface-500">Achieved</span>
-              <span className="text-emerald-400">KES {(revenue/1000).toFixed(0)}k</span>
-            </div>
-            <div className="flex justify-between text-xs">
-              <span className="text-surface-500">Remaining</span>
-              <span className={targetAchievement >= 100 ? "text-emerald-400" : "text-orange-400"}>
-                KES {(Math.max(0, targetRevenue - revenue)/1000).toFixed(0)}k
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Vitals Row - Only the essentials */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {/* Revenue */}
-        <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-surface-500 text-xs">Revenue</span>
-            <DollarSign size={14} className="text-emerald-400" />
-          </div>
-          <p className="text-xl font-bold text-white">KES {(revenue/1000).toFixed(1)}k</p>
-          {metrics.revenueGrowth !== undefined && (
-            <p className={`text-xs ${metrics.revenueGrowth >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-              {metrics.revenueGrowth >= 0 ? "↑" : "↓"} {Math.abs(metrics.revenueGrowth)}%
-            </p>
-          )}
-        </div>
-
-        {/* Gross Profit */}
-        <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-surface-500 text-xs">Gross Profit</span>
-            <TrendingUp size={14} className="text-violet-400" />
-          </div>
-          <p className="text-xl font-bold text-white">KES {(grossProfit/1000).toFixed(1)}k</p>
-          <div className="flex items-center gap-2">
-            <p className={`text-xs ${grossMargin >= targetGrossMargin ? "text-emerald-400" : "text-orange-400"}`}>
-              {grossMargin.toFixed(1)}% margin
-            </p>
-            <span className="text-[10px] text-surface-500">/ {targetGrossMargin}% tgt</span>
-          </div>
-        </div>
-
-        {/* Cash Position */}
-        <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-surface-500 text-xs">Cash</span>
-            <Wallet size={14} className="text-blue-400" />
-          </div>
-          <p className="text-xl font-bold text-white">KES {(cashPosition/1000).toFixed(1)}k</p>
-          <p className="text-xs text-surface-500">
-            {metrics.daysOfCash || Math.floor(cashPosition / (metrics.monthlyExpenses || 1) * 30)} days
-          </p>
-        </div>
-
-        {/* Outstanding */}
-        <div className={`rounded-xl p-4 border ${outstandingAmount > 100000 ? "bg-red-500/10 border-red-500/30" : "bg-surface-800/30 border-surface-700/50"}`}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-surface-500 text-xs">Outstanding</span>
-            <FileText size={14} className={outstandingAmount > 100000 ? "text-red-400" : "text-orange-400"} />
-          </div>
-          <p className={`text-xl font-bold ${outstandingAmount > 100000 ? "text-red-400" : "text-white"}`}>
-            KES {(outstandingAmount/1000).toFixed(1)}k
-          </p>
-          <p className="text-xs text-surface-500">{metrics.outstandingBills?.length || 0} bills</p>
-        </div>
-      </div>
-
-      {/* Alert Cards — always 4, 2×2 on mobile */}
-      <div>
-        <p className="text-xs font-semibold text-surface-500 uppercase tracking-wider mb-2">Alerts</p>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-
-          {/* Out of Stock */}
-          <button
-            onClick={() => openModal("emergency-reorder")}
-            className={`text-left p-4 rounded-xl border transition-all group active:scale-[0.98] ${
-              outOfStock > 0
-                ? "bg-red-500/10 border-red-500/30 hover:bg-red-500/15"
-                : "bg-surface-800/30 border-surface-700/50 hover:bg-surface-700/30"
-            }`}
-          >
-            <div className="flex items-start justify-between mb-3">
-              <div className={`p-1.5 rounded-lg ${outOfStock > 0 ? "bg-red-500/20" : "bg-surface-700/50"}`}>
-                <ShoppingCart size={13} className={outOfStock > 0 ? "text-red-400" : "text-surface-500"} />
-              </div>
-              <ArrowUpRight size={13} className={`${outOfStock > 0 ? "text-red-400" : "text-surface-600"} opacity-0 group-hover:opacity-100 transition-opacity`} />
-            </div>
-            <p className={`text-3xl font-bold tabular-nums leading-none mb-1.5 ${outOfStock > 0 ? "text-red-400" : "text-white"}`}>
-              {outOfStock}
-            </p>
-            <p className="text-xs font-semibold text-white leading-tight">Out of Stock</p>
-            <p className="text-[10px] text-surface-500 mt-0.5 leading-tight">
-              {outOfStock > 0 ? "Needs immediate reorder" : "All items stocked"}
-            </p>
-            {outOfStock > 0 && (
-              <span className="inline-flex items-center mt-2.5 text-[10px] px-1.5 py-0.5 bg-red-500/20 text-red-400 rounded-full font-medium">
-                Critical
-              </span>
-            )}
-          </button>
-
-          {/* Low Stock */}
-          <button
-            onClick={() => openModal("emergency-reorder")}
-            className={`text-left p-4 rounded-xl border transition-all group active:scale-[0.98] ${
-              lowStock > 5
-                ? "bg-orange-500/10 border-orange-500/30 hover:bg-orange-500/15"
-                : lowStock > 0
-                  ? "bg-amber-500/10 border-amber-500/30 hover:bg-amber-500/15"
-                  : "bg-surface-800/30 border-surface-700/50 hover:bg-surface-700/30"
-            }`}
-          >
-            <div className="flex items-start justify-between mb-3">
-              <div className={`p-1.5 rounded-lg ${lowStock > 0 ? "bg-orange-500/20" : "bg-surface-700/50"}`}>
-                <Package size={13} className={lowStock > 0 ? "text-orange-400" : "text-surface-500"} />
-              </div>
-              <ArrowUpRight size={13} className={`${lowStock > 0 ? "text-orange-400" : "text-surface-600"} opacity-0 group-hover:opacity-100 transition-opacity`} />
-            </div>
-            <p className={`text-3xl font-bold tabular-nums leading-none mb-1.5 ${lowStock > 0 ? "text-orange-400" : "text-white"}`}>
-              {lowStock}
-            </p>
-            <p className="text-xs font-semibold text-white leading-tight">Low Stock</p>
-            <p className="text-[10px] text-surface-500 mt-0.5 leading-tight">
-              {lowStock > 0 ? "Near reorder level" : "Stock levels healthy"}
-            </p>
-            {lowStock > 5 && (
-              <span className="inline-flex items-center mt-2.5 text-[10px] px-1.5 py-0.5 bg-orange-500/20 text-orange-400 rounded-full font-medium">
-                Warning
-              </span>
-            )}
-            {lowStock > 0 && lowStock <= 5 && (
-              <span className="inline-flex items-center mt-2.5 text-[10px] px-1.5 py-0.5 bg-amber-500/20 text-amber-400 rounded-full font-medium">
-                Watch
-              </span>
-            )}
-          </button>
-
-          {/* Critical Bills */}
-          <button
-            onClick={() => openModal("collections")}
-            className={`text-left p-4 rounded-xl border transition-all group active:scale-[0.98] ${
-              criticalBills > 0
-                ? "bg-red-500/10 border-red-500/30 hover:bg-red-500/15"
-                : "bg-surface-800/30 border-surface-700/50 hover:bg-surface-700/30"
-            }`}
-          >
-            <div className="flex items-start justify-between mb-3">
-              <div className={`p-1.5 rounded-lg ${criticalBills > 0 ? "bg-red-500/20" : "bg-surface-700/50"}`}>
-                <DollarSign size={13} className={criticalBills > 0 ? "text-red-400" : "text-surface-500"} />
-              </div>
-              <ArrowUpRight size={13} className={`${criticalBills > 0 ? "text-red-400" : "text-surface-600"} opacity-0 group-hover:opacity-100 transition-opacity`} />
-            </div>
-            <p className={`text-3xl font-bold tabular-nums leading-none mb-1.5 ${criticalBills > 0 ? "text-red-400" : "text-white"}`}>
-              {criticalBills}
-            </p>
-            <p className="text-xs font-semibold text-white leading-tight">Overdue Bills</p>
-            <p className="text-[10px] text-surface-500 mt-0.5 leading-tight">
-              {criticalBills > 0 ? "30+ days outstanding" : "All bills current"}
-            </p>
-            {criticalBills > 0 && (
-              <span className="inline-flex items-center mt-2.5 text-[10px] px-1.5 py-0.5 bg-red-500/20 text-red-400 rounded-full font-medium">
-                Critical
-              </span>
-            )}
-          </button>
-
-          {/* Dead / Slow Stock */}
-          <button
-            onClick={() => openModal("dead-stock")}
-            className={`text-left p-4 rounded-xl border transition-all group active:scale-[0.98] ${
-              deadStockCount > 0
-                ? "bg-orange-500/10 border-orange-500/30 hover:bg-orange-500/15"
-                : "bg-surface-800/30 border-surface-700/50 hover:bg-surface-700/30"
-            }`}
-          >
-            <div className="flex items-start justify-between mb-3">
-              <div className={`p-1.5 rounded-lg ${deadStockCount > 0 ? "bg-orange-500/20" : "bg-surface-700/50"}`}>
-                <AlertTriangle size={13} className={deadStockCount > 0 ? "text-orange-400" : "text-surface-500"} />
-              </div>
-              <ArrowUpRight size={13} className={`${deadStockCount > 0 ? "text-orange-400" : "text-surface-600"} opacity-0 group-hover:opacity-100 transition-opacity`} />
-            </div>
-            <p className={`text-3xl font-bold tabular-nums leading-none mb-1.5 ${deadStockCount > 0 ? "text-orange-400" : "text-emerald-400"}`}>
-              {deadStockCount}
-            </p>
-            <p className="text-xs font-semibold text-white leading-tight">Dead Stock</p>
-            <p className="text-[10px] text-surface-500 mt-0.5 leading-tight">
-              {deadStockCount > 0 ? "Slow / non-moving" : "All stock moving"}
-            </p>
-            {deadStockCount > 0 && (
-              <span className="inline-flex items-center mt-2.5 text-[10px] px-1.5 py-0.5 bg-orange-500/20 text-orange-400 rounded-full font-medium">
-                Review
-              </span>
-            )}
-          </button>
-
-        </div>
-      </div>
-
-      {/* Sales Trend - Mini Version */}
-      <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-white mb-3">Sales Trend</h3>
-        <SalesTrendChart
-          data={metrics.dailyRevenue || []}
-          monthlyData={metrics.weeklyPerformance || []}
-          revenueGrowth={metrics.revenueGrowth}
-        />
-      </div>
-    </div>
-  );
-
-  // ===== FINANCIAL TAB =====
-  const renderFinancialTab = () => (
-    <div className="space-y-4">
-      {/* Target Info Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-3 bg-surface-800/50 border border-surface-700 rounded-lg">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-          <Target size={16} className="text-primary-400 shrink-0" />
-          <span className="text-surface-400">Targets:</span>
-          <span className="text-white font-medium">Revenue {formatCurrency(targetRevenue)}</span>
-          <span className="text-surface-500 hidden sm:inline">|</span>
-          <span className="text-white font-medium">Margin {targetGrossMargin}%</span>
-        </div>
-        <Link
-          to="/settings"
-          className="self-start sm:self-auto flex items-center gap-1.5 text-xs px-3 py-1.5 bg-primary-500/20 hover:bg-primary-500/30 text-primary-400 rounded-lg transition-colors"
-        >
-          <Settings size={12} />
-          Edit Targets
-        </Link>
-      </div>
-
-      {/* Profitability Deep Dive */}
-      <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-          <TrendingUp size={16} className="text-violet-400" />
-          Profitability Analysis
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-          <div className="bg-surface-800/50 rounded-lg p-3 flex sm:block items-center justify-between">
-            <p className="text-xs text-surface-500 sm:mb-1">Revenue</p>
-            <p className="text-base sm:text-lg font-bold text-white">{formatCurrency(revenue)}</p>
-          </div>
-          <div className="bg-surface-800/50 rounded-lg p-3 flex sm:block items-center justify-between">
-            <p className="text-xs text-surface-500 sm:mb-1">COGS</p>
-            <p className="text-base sm:text-lg font-bold text-orange-400">{formatCurrency(cogs)}</p>
-          </div>
-          <div className="bg-surface-800/50 rounded-lg p-3 flex sm:block items-center justify-between">
-            <p className="text-xs text-surface-500 sm:mb-1">Gross Profit</p>
-            <p className="text-base sm:text-lg font-bold text-emerald-400">{formatCurrency(grossProfit)}</p>
-          </div>
-        </div>
-        
-        {/* Margin Bar */}
-        <div className="mb-4">
-          <div className="flex justify-between text-xs mb-1">
-            <span className="text-surface-400">Gross Margin</span>
-            <span className={grossMargin >= targetGrossMargin ? "text-emerald-400" : "text-orange-400"}>
-              {grossMargin.toFixed(1)}% / {targetGrossMargin}% target
-            </span>
-          </div>
-          <div className="h-3 bg-surface-800 rounded-full overflow-hidden">
-            <div 
-              className={`h-full rounded-full ${grossMargin >= targetGrossMargin ? "bg-emerald-400" : grossMargin >= targetGrossMargin * 0.8 ? "bg-orange-400" : "bg-red-400"}`}
-              style={{ width: `${Math.min((grossMargin / targetGrossMargin) * 100, 100)}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Recommendations */}
-        {grossMargin < targetGrossMargin && (
-          <div className="p-3 bg-orange-500/10 border border-orange-500/30 rounded-lg">
-            <p className="text-xs text-orange-400 flex items-center gap-2">
-              <AlertTriangle size={14} />
-              Margin below target ({(targetGrossMargin - grossMargin).toFixed(1)}% gap). 
-              <Link to="/settings" className="underline hover:text-orange-300">Review pricing</Link> or cut costs.
-            </p>
-          </div>
-        )}
-      </div>
-
-      {/* Cash Flow */}
-      <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-          <Wallet size={16} className="text-blue-400" />
-          Cash Position & Projections
-        </h3>
-        
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-          <div className="bg-surface-800/50 rounded-lg p-3">
-            <p className="text-xs text-surface-500 mb-1">Cash in Hand</p>
-            <p className="text-lg font-bold text-white">{formatCurrency(metrics.cashPosition || 0)}</p>
-          </div>
-          <div className="bg-surface-800/50 rounded-lg p-3">
-            <p className="text-xs text-surface-500 mb-1">Bank Balance</p>
-            <p className="text-lg font-bold text-white">{formatCurrency(metrics.bankBalance || 0)}</p>
-          </div>
-          <div className="bg-surface-800/50 rounded-lg p-3">
-            <p className="text-xs text-surface-500 mb-1">Total Liquid</p>
-            <p className="text-lg font-bold text-blue-400">{formatCurrency(cashPosition)}</p>
-          </div>
-          <div className="bg-surface-800/50 rounded-lg p-3">
-            <p className="text-xs text-surface-500 mb-1">Days Runway</p>
-            <p className="text-lg font-bold text-white">{Math.floor(cashPosition / (metrics.monthlyExpenses || 1) * 30)} days</p>
-          </div>
-        </div>
-
-        {/* Cash Alert */}
-        {cashPosition < 100000 && (
-          <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-            <p className="text-xs text-red-400 flex items-center gap-2">
-              <AlertTriangle size={14} />
-              Critical cash position. <button onClick={() => openModal("collections")} className="underline hover:text-red-300">Accelerate collections</button> or secure funding.
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  // ===== OPERATIONS TAB =====
-  const renderOperationsTab = () => (
-    <div className="space-y-4">
-      {/* Stock Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-3 text-center">
-          <p className="text-2xl font-bold text-white">{stockItems.length}</p>
-          <p className="text-[10px] text-surface-500">Total Products</p>
-        </div>
-        <div className={`rounded-xl p-3 text-center border ${outOfStock > 0 ? "bg-red-500/10 border-red-500/30" : "bg-surface-800/30 border-surface-700/50"}`}>
-          <p className={`text-2xl font-bold ${outOfStock > 0 ? "text-red-400" : "text-white"}`}>{outOfStock}</p>
-          <p className="text-[10px] text-surface-500">Out of Stock</p>
-        </div>
-        <div className={`rounded-xl p-3 text-center border ${lowStock > 5 ? "bg-orange-500/10 border-orange-500/30" : "bg-surface-800/30 border-surface-700/50"}`}>
-          <p className={`text-2xl font-bold ${lowStock > 5 ? "text-orange-400" : "text-white"}`}>{lowStock}</p>
-          <p className="text-[10px] text-surface-500">Low Stock</p>
-        </div>
-        <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-3 text-center">
-          <p className="text-2xl font-bold text-emerald-400">
-            {stockItems.length > 0 ? ((stockItems.filter(s => s.reorder_level > 0 && s.current_stock > s.reorder_level * 2).length / stockItems.length) * 100).toFixed(0) : 0}%
-          </p>
-          <p className="text-[10px] text-surface-500">Well Stocked</p>
-        </div>
-      </div>
-
-      {/* Top Products */}
-      <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2">
-          <Package size={16} className="text-violet-400" />
-          Top Selling Products
-        </h3>
-        <TopSellingProducts data={metrics.topSellingProducts || []} />
-      </div>
-
-      {/* Category Performance */}
-      <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2">
-          <BarChart3 size={16} className="text-violet-400" />
-          Category Performance
-        </h3>
-        <CategorySalesTable data={metrics.categorySales || []} />
-      </div>
-    </div>
-  );
-
-  // ===== COLLECTIONS TAB =====
-  const renderCollectionsTab = () => (
-    <div className="space-y-4">
-      <DepartedStaffDebtCard />
-      {/* Date range picker */}
-      <div className="p-3 bg-surface-800/50 border border-surface-700 rounded-xl space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-end sm:gap-3">
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-end sm:gap-3">
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-surface-400 uppercase tracking-wider">From</label>
-            <input
-              type="date"
-              value={collectionsStart}
-              onChange={(e) => setCollectionsStart(e.target.value)}
-              className="w-full px-2.5 py-2 bg-surface-900 border border-surface-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-surface-400 uppercase tracking-wider">To</label>
-            <input
-              type="date"
-              value={collectionsEnd}
-              onChange={(e) => setCollectionsEnd(e.target.value)}
-              className="w-full px-2.5 py-2 bg-surface-900 border border-surface-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-            />
-          </div>
-        </div>
-        <p className="text-xs text-surface-500 sm:self-center">
-          {collectionsStats.count} bill{collectionsStats.count !== 1 ? "s" : ""} in range
-        </p>
-      </div>
-
-      {/* Collections Summary — always 3-col, compact amounts */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        {/* Total Outstanding */}
-        <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-3 sm:p-4">
-          <p className="text-[10px] text-surface-500 mb-1.5 truncate">
-            <span className="sm:hidden">Outstanding</span>
-            <span className="hidden sm:inline">Total Outstanding</span>
-          </p>
-          <p className="text-sm sm:text-xl font-bold text-white tabular-nums">
-            {fmtKes(collectionsStats.totalOutstanding)}
-          </p>
-          <p className="text-[10px] text-surface-500 mt-1">
-            {collectionsStats.count} bill{collectionsStats.count !== 1 ? "s" : ""}
-          </p>
-        </div>
-
-        {/* Critical */}
-        <div className={`rounded-xl p-3 sm:p-4 border ${
-          collectionsStats.criticalAmount > 0
-            ? "bg-red-500/10 border-red-500/30"
-            : "bg-surface-800/30 border-surface-700/50"
-        }`}>
-          <p className="text-[10px] text-surface-500 mb-1.5 truncate">
-            <span className="sm:hidden">Critical</span>
-            <span className="hidden sm:inline">Critical (&gt;30 days)</span>
-          </p>
-          <p className={`text-sm sm:text-xl font-bold tabular-nums ${
-            collectionsStats.criticalAmount > 0 ? "text-red-400" : "text-white"
-          }`}>
-            {fmtKes(collectionsStats.criticalAmount)}
-          </p>
-          <p className="text-[10px] text-surface-500 mt-1">
-            {collectionsStats.criticalCount} bill{collectionsStats.criticalCount !== 1 ? "s" : ""}
-          </p>
-        </div>
-
-        {/* Overdue */}
-        <div className={`rounded-xl p-3 sm:p-4 border ${
-          collectionsStats.overdueAmount > 0
-            ? "bg-orange-500/10 border-orange-500/30"
-            : "bg-surface-800/30 border-surface-700/50"
-        }`}>
-          <p className="text-[10px] text-surface-500 mb-1.5 truncate">
-            <span className="sm:hidden">Overdue</span>
-            <span className="hidden sm:inline">Overdue (7–30 days)</span>
-          </p>
-          <p className={`text-sm sm:text-xl font-bold tabular-nums ${
-            collectionsStats.overdueAmount > 0 ? "text-orange-400" : "text-white"
-          }`}>
-            {fmtKes(collectionsStats.overdueAmount)}
-          </p>
-          <p className="text-[10px] text-surface-500 mt-1 sm:hidden">7–30 days</p>
-        </div>
-      </div>
-
-      {/* Action Button */}
-      {collectionsStats.criticalCount > 0 && (
-        <button
-          onClick={() => openModal("collections")}
-          className="w-full flex items-center justify-center gap-2 p-3 bg-red-500/20 border border-red-500/40 rounded-xl hover:bg-red-500/30 transition-colors"
-        >
-          <DollarSign size={16} className="text-red-400" />
-          <span className="text-sm font-semibold text-red-400">View Critical Collections</span>
-          <ArrowUpRight size={16} className="text-red-400" />
-        </button>
-      )}
-
-      {/* Outstanding Bills Table */}
-      <div className="bg-surface-800/30 border border-surface-700/50 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-white mb-3">Outstanding Bills</h3>
-        <OutstandingBillsTable data={collectionsFiltered} />
-      </div>
-    </div>
-  );
-
+function Card({ title, subtitle, action, className = "", children }) {
   return (
-    <div className="space-y-4 pb-6">
-      {/* Header */}
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-lg sm:text-xl font-bold text-white">Business Dashboard</h1>
-            <p className="text-surface-400 text-xs sm:text-sm">High-impact decisions at a glance</p>
+    <section className={`${SURFACE} p-3 sm:p-4 min-w-0 ${className}`}>
+      {(title || action) && (
+        <header className="flex items-start justify-between gap-3 mb-3">
+          <div className="min-w-0">
+            {title && <h2 className="text-sm font-semibold text-white">{title}</h2>}
+            {subtitle && <p className="text-xs text-surface-400 mt-0.5">{subtitle}</p>}
           </div>
-          <Link
-            to="/settings"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-800/50 border border-surface-700 rounded-lg text-surface-300 hover:text-white hover:bg-surface-700/50 transition-colors"
-            title="Configure Targets"
-          >
-            <Settings size={15} />
-            <span className="hidden sm:inline text-sm">Configure Targets</span>
-          </Link>
-        </div>
-        <div className="flex items-center gap-2 bg-surface-800/50 border border-surface-700 rounded-lg p-1 self-start">
-          <Calendar size={15} className="text-primary-400 ml-1.5 shrink-0" />
-          <select
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(parseInt(e.target.value))}
-            className="px-1.5 py-1 rounded bg-surface-800 border border-surface-600 text-white text-sm focus:outline-none focus:border-primary-500"
-          >
-            {MONTHS.map((month, index) => (
-              <option key={index} value={index}>{month}</option>
-            ))}
-          </select>
-          <select
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(parseInt(e.target.value))}
-            className="px-1.5 py-1 rounded bg-surface-800 border border-surface-600 text-white text-sm focus:outline-none focus:border-primary-500"
-          >
-            {years.map((year) => (
-              <option key={year} value={year}>{year}</option>
-            ))}
-          </select>
-        </div>
-      </div>
+          {action}
+        </header>
+      )}
+      {children}
+    </section>
+  );
+}
 
-      {/* Tab Navigation — desktop only; mobile uses contextual bottom nav */}
-      <div className="hidden md:flex items-stretch gap-1 bg-surface-800/50 border border-surface-700 rounded-xl p-1">
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          const alertCount = tab.id === "executive"
-            ? (outOfStock > 0 ? 1 : 0) + (criticalBills > 0 ? 1 : 0) + (lowStock > 5 ? 1 : 0)
-            : 0;
+function MoreLink({ to, children }) {
+  return (
+    <Link to={to} className="shrink-0 inline-flex items-center gap-0.5 text-xs text-primary-400 hover:underline">
+      {children} <ChevronRight size={12} />
+    </Link>
+  );
+}
+
+function Tile({ label, value, children, to, className = "" }) {
+  const body = (
+    <>
+      <p className="text-xs font-medium text-surface-400">{label}</p>
+      <p className="text-xl sm:text-2xl font-bold text-white tabular-nums mt-1 break-words">{value}</p>
+      <div className="mt-2 space-y-1 text-[11px] sm:text-xs text-surface-400">{children}</div>
+    </>
+  );
+  const cls = `block ${SURFACE} p-3 sm:p-4 min-w-0 ${className}`;
+  return to ? <Link to={to} className={`${cls} hover:border-primary-400/60 transition-colors`}>{body}</Link> : <div className={cls}>{body}</div>;
+}
+
+function Change({ value, suffix }) {
+  if (value == null) return null;
+  const up = value >= 0;
+  const Icon = up ? ArrowUpRight : ArrowDownRight;
+  return (
+    <p className="flex items-center gap-1">
+      <Icon size={14} style={{ color: up ? "var(--viz-good)" : "var(--viz-critical)" }} aria-hidden />
+      <span className="text-white font-medium tabular-nums">{up ? "+" : "−"}{Math.abs(value)}%</span>
+      <span>{suffix}</span>
+    </p>
+  );
+}
+
+function ChartTip({ active, payload, render }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-xs shadow-lg space-y-0.5 text-white">
+      {render(payload[0].payload)}
+    </div>
+  );
+}
+
+// ── sections ─────────────────────────────────────────────────────────────────
+function Attention({ items }) {
+  if (!items.length) {
+    return (
+      <Card>
+        <div className="flex items-center gap-3">
+          <CheckCircle2 size={20} style={{ color: "var(--viz-good)" }} aria-hidden />
+          <div>
+            <p className="text-sm font-semibold text-white">Nothing needs attention</p>
+            <p className="text-xs text-surface-400">Sales, margin, voids, debts and stock are within bounds this month.</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+  return (
+    <Card title="Needs attention" subtitle="Most serious first, then by the money at stake">
+      <ul className="divide-y divide-surface-700/60 -my-1">
+        {items.map((a) => {
+          const s = SEVERITY[a.severity] || SEVERITY.warning;
+          const Icon = s.icon;
           return (
-            <button
-              key={tab.id}
-              onClick={() => setSearchParams({ tab: tab.id })}
-              className={`relative flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg font-medium transition-all ${
-                isActive
-                  ? "bg-primary-500 text-white shadow-lg shadow-primary-500/25"
-                  : "text-surface-400 hover:text-white hover:bg-surface-700/50"
-              }`}
-            >
-              <Icon size={15} />
-              <span className="text-sm">{tab.label}</span>
-              {alertCount > 0 && (
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full leading-none ${isActive ? "bg-white/20 text-white" : "bg-red-500/30 text-red-300"}`}>
-                  {alertCount}
-                </span>
-              )}
-            </button>
+            <li key={a.title}>
+              <Link to={a.link} className="flex items-start gap-3 py-3 group">
+                <Icon size={18} className="shrink-0 mt-0.5" style={{ color: s.color }} aria-hidden />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-white">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-surface-400 mr-2">{s.label}</span>
+                    <span className="font-medium">{a.title}</span>
+                  </p>
+                  <p className="text-xs text-surface-400 mt-0.5">{a.detail}</p>
+                  {a.impact > 0 && (
+                    <p className="sm:hidden text-xs text-white font-semibold tabular-nums mt-1">{kes(a.impact)} at stake</p>
+                  )}
+                </div>
+                {a.impact > 0 && (
+                  <div className="text-right shrink-0 hidden sm:block">
+                    <p className="text-sm font-semibold text-white tabular-nums">{kes(a.impact)}</p>
+                    <p className="text-[10px] text-surface-400">at stake</p>
+                  </div>
+                )}
+                <ChevronRight size={16} className="shrink-0 mt-0.5 text-surface-500 group-hover:text-white" />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+function SalesTile({ d }) {
+  const { sales, period } = d;
+  const [y, m] = d.month.split("-").map(Number);
+  const prevName = monthName(m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`, "short");
+  const done = sales.target ? Math.min(100, (sales.amount / sales.target) * 100) : 0;
+  const proj = sales.target ? Math.min(100, (sales.projected / sales.target) * 100) : 0;
+  return (
+    <Tile label="Sales" value={kes(sales.amount)} to="/sales" className="col-span-2 lg:col-span-1">
+      <Change
+        value={sales.growth}
+        suffix={period.complete ? `vs ${prevName}` : `vs ${prevName} 1–${period.daysElapsed}`}
+      />
+      {sales.target ? (
+        <>
+          <div className="relative h-1.5 rounded-full bg-surface-700 mt-2" role="img"
+            aria-label={`${Math.round(done)}% of target`}>
+            <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${done}%`, background: SERIES }} />
+            {!period.complete && (
+              <div className="absolute -top-1 -bottom-1 w-0.5 bg-surface-300" style={{ left: `calc(${proj}% - 1px)` }}
+                title="Projected month end" />
+            )}
+          </div>
+          <p>
+            {period.complete
+              ? `${Math.round((sales.amount / sales.target) * 100)}% of the ${kesShort(sales.target)} target`
+              : `On pace for ${kes(sales.projected)} · ${sales.projectedPctOfTarget}% of ${kesShort(sales.target)}`}
+          </p>
+        </>
+      ) : (
+        <p>No target set for this month</p>
+      )}
+    </Tile>
+  );
+}
+
+function MarginTile({ d }) {
+  const m = d.margin;
+  const below = m.pct != null && m.targetPct != null && m.pct < m.targetPct;
+  return (
+    <Tile label="Gross margin" value={m.pct == null ? "—" : `${m.pct}%`} to="/inventory">
+      {m.targetPct != null && (
+        <p className="flex items-center gap-1">
+          {below
+            ? <AlertTriangle size={12} style={{ color: "var(--viz-warning)" }} aria-hidden />
+            : <CheckCircle2 size={12} style={{ color: "var(--viz-good)" }} aria-hidden />}
+          {below ? "Below" : "At or above"} the {m.targetPct}% target
+        </p>
+      )}
+      <p><span className="text-white tabular-nums">{kes(m.grossProfit)}</span> gross profit</p>
+      {m.operatingProfit != null && (
+        <p><span className="text-white tabular-nums">{kes(m.operatingProfit)}</span> after running costs</p>
+      )}
+    </Tile>
+  );
+}
+
+function CollectedTile({ d }) {
+  const c = d.collections;
+  return (
+    <Tile label="Collected" value={c.total ? kes(c.total) : "—"} to="/mpesa">
+      {c.total ? (
+        c.byType.slice(0, 3).map((t) => (
+          <p key={t.type} className="flex justify-between gap-2">
+            <span>{PAYMENT_LABEL[t.type] || t.type}</span>
+            <span className="text-white tabular-nums">{kes(t.amount)}</span>
+          </p>
+        ))
+      ) : (
+        <p>No confirmed payments in this period</p>
+      )}
+      {c.mpesaMatchedPct != null && <p>{c.mpesaMatchedPct}% of M-Pesa matched to the till</p>}
+      {d.cash && <p>Cash and bank now <span className="text-white tabular-nums">{kes(d.cash.balance)}</span></p>}
+    </Tile>
+  );
+}
+
+function OwedTile({ d }) {
+  const r = d.receivables;
+  return (
+    <Tile label="Owed to the business" value={kes(r.total)} to="/debts">
+      <p>{r.bills} open bill{r.bills === 1 ? "" : "s"}, as of now</p>
+      {r.over30Pct != null && r.over30Pct > 0 && (
+        <p className="flex items-center gap-1">
+          <AlertTriangle size={12} style={{ color: r.over30Pct >= 50 ? "var(--viz-critical)" : "var(--viz-serious)" }} aria-hidden />
+          <span className="text-white tabular-nums">{r.over30Pct}%</span> older than 30 days
+        </p>
+      )}
+    </Tile>
+  );
+}
+
+function LeakageTile({ d }) {
+  const l = d.leakage;
+  const level = l.voidPct == null ? null : l.voidPct >= 10 ? "critical" : l.voidPct >= 5 ? "serious" : l.voidPct >= 3 ? "warning" : null;
+  return (
+    <Tile label="Voided" value={l.voidPct == null ? "—" : `${l.voidPct}%`} to="/sales">
+      <p className="flex items-center gap-1">
+        {level
+          ? <AlertTriangle size={12} style={{ color: SEVERITY[level].color }} aria-hidden />
+          : <CheckCircle2 size={12} style={{ color: "var(--viz-good)" }} aria-hidden />}
+        of sales · aim for under 3%
+      </p>
+      <p><span className="text-white tabular-nums">{kes(l.voidValue)}</span> on {l.voidCount} bill{l.voidCount === 1 ? "" : "s"}</p>
+      {l.writtenOff > 0 && <p><span className="text-white tabular-nums">{kes(l.writtenOff)}</span> written off</p>}
+    </Tile>
+  );
+}
+
+function TrendChart({ d, onPick }) {
+  // Skip months before trading started
+  const first = d.trend.findIndex((t) => t.sales > 0);
+  const data = (first < 0 ? [] : d.trend.slice(first)).map((t) => ({ ...t, label: monthName(t.month, "short") }));
+  const target = d.sales.target;
+  const best = data.reduce((a, t) => (t.sales > (a?.sales ?? -1) ? t : a), null);
+  const avg = data.length ? data.reduce((s, t) => s + t.sales, 0) / data.length : 0;
+  return (
+    <Card
+      className="lg:col-span-2"
+      title="Sales by month"
+      subtitle={data.length
+        ? `Average ${kes(avg)} a month · best ${best.label} ${kes(best.sales)} · click a month to open it`
+        : "No sales yet"}
+    >
+      <div className="h-48 sm:h-56">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 8, right: 8, left: -8, bottom: 0 }} barCategoryGap="20%">
+            <CartesianGrid vertical={false} stroke={GRID} strokeDasharray="0" strokeOpacity={0.6} />
+            <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} />
+            <YAxis tick={AXIS} axisLine={false} tickLine={false} tickFormatter={kesShort} width={44} />
+            {target ? (
+              <ReferenceLine y={target} stroke="var(--color-surface-400)" strokeDasharray="4 4"
+                label={{ value: `Target ${kesShort(target)}`, position: "insideTopRight", fill: "var(--color-surface-400)", fontSize: 11 }} />
+            ) : null}
+            <Tooltip
+              cursor={{ fill: "var(--color-surface-700)", opacity: 0.3 }}
+              content={<ChartTip render={(t) => (
+                <>
+                  <p className="font-semibold text-white">{monthName(t.month)}</p>
+                  <p className="text-surface-300 tabular-nums">{kes(t.sales)} · {t.bills} bills</p>
+                  {t.grossMargin != null && <p className="text-surface-400">{t.grossMargin}% gross margin</p>}
+                </>
+              )} />}
+            />
+            <Bar dataKey="sales" radius={[4, 4, 0, 0]} onClick={(e) => onPick(e?.payload?.month || e?.month)} className="cursor-pointer">
+              {data.map((t) => <Cell key={t.month} fill={t.month === d.month ? SERIES : MUTED} />)}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </Card>
+  );
+}
+
+function Rhythm({ d }) {
+  const { days, bestDay, weekendShare, hours } = d.rhythm;
+  // Order hours the way the business day runs: from 9am to 8:59am
+  const ordered = [...hours].sort((a, b) => ((a.hour + 15) % 24) - ((b.hour + 15) % 24));
+  const firstIdx = ordered.findIndex((h) => h.sales > 0);
+  const lastIdx = ordered.length - 1 - [...ordered].reverse().findIndex((h) => h.sales > 0);
+  const hourWindow = firstIdx < 0 ? [] : ordered.slice(firstIdx, lastIdx + 1).map((h) => ({ ...h, label: hourLabel(h.hour) }));
+  const peak = hourWindow.reduce((a, h) => (h.sales > (a?.sales ?? -1) ? h : a), null);
+  const tip = (label) => <ChartTip render={(x) => (
+    <>
+      <p className="font-semibold text-white">{label(x)}</p>
+      <p className="text-surface-300 tabular-nums">{x.avg != null ? `${kes(x.avg)} on average` : `${x.share}% of sales`}</p>
+    </>
+  )} />;
+  return (
+    <Card title="When the money comes in" subtitle="Last 12 weeks">
+      <p className="text-xs text-surface-400 mb-2">
+        Fri–Sun bring <span className="text-white font-medium">{weekendShare ?? 0}%</span> of a week's sales.
+        {" "}{bestDay.label}s average <span className="text-white font-medium">{kes(bestDay.avg)}</span>.
+      </p>
+      <div className="h-28">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={days} margin={{ top: 4, right: 0, left: 0, bottom: 0 }} barCategoryGap="20%">
+            <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} />
+            <YAxis hide />
+            <Tooltip cursor={{ fill: "var(--color-surface-700)", opacity: 0.3 }} content={tip((x) => x.label)} />
+            <Bar dataKey="avg" fill={SERIES} radius={[4, 4, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      {peak && (
+        <>
+          <p className="text-xs text-surface-400 mt-3 mb-2">
+            Busiest hour <span className="text-white font-medium">{hourLabel(peak.hour)}</span>, {peak.share}% of sales.
+          </p>
+          <div className="h-24">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={hourWindow} margin={{ top: 4, right: 0, left: 0, bottom: 0 }} barCategoryGap="15%">
+                <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={12} />
+                <YAxis hide />
+                <Tooltip cursor={{ fill: "var(--color-surface-700)", opacity: 0.3 }} content={tip((x) => x.label)} />
+                <Bar dataKey="share" fill={SERIES} radius={[3, 3, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function Receivables({ d }) {
+  const r = d.receivables;
+  const max = Math.max(1, ...r.buckets.map((b) => b.amount));
+  return (
+    <Card title="Who owes, and for how long" subtitle={`${kes(r.total)} on ${r.bills} open bills`}
+      action={<MoreLink to="/debts">Pending bills</MoreLink>}>
+      <div className="space-y-2">
+        {r.buckets.map((b) => {
+          const old = b.minDays > 30;
+          return (
+            <div key={b.label} className="grid grid-cols-[5.5rem_1fr_auto] sm:grid-cols-[6.5rem_1fr_auto] items-center gap-2 sm:gap-3 text-xs">
+              <span className="flex items-center gap-1 text-surface-400">
+                {old && <AlertTriangle size={11} style={{ color: b.minDays > 60 ? "var(--viz-critical)" : "var(--viz-serious)" }} aria-hidden />}
+                {b.label}
+              </span>
+              <div className="h-2.5 rounded-sm bg-surface-700/50">
+                <div className="h-full rounded-sm" style={{ width: `${(b.amount / max) * 100}%`, background: SERIES }} />
+              </div>
+              <span className="text-white tabular-nums text-right sm:w-28">
+                {kes(b.amount)} <span className="text-surface-400">· {b.bills}</span>
+              </span>
+            </div>
           );
         })}
       </div>
-
-      {/* Tab Content */}
-      <div className="min-h-[400px]">
-        {activeTab === "executive" && renderExecutiveTab()}
-        {activeTab === "financial" && renderFinancialTab()}
-        {activeTab === "operations" && renderOperationsTab()}
-        {activeTab === "collections" && renderCollectionsTab()}
-      </div>
-
-      {/* Quick Action Modal */}
-      <QuickActionModal
-        type={modalType}
-        data={metrics}
-        isOpen={!!modalType}
-        onClose={closeModal}
-      />
-    </div>
+      {r.holders.length > 0 && (
+        <table className="w-full text-xs mt-4">
+          <thead>
+            <tr className="text-surface-400 text-left">
+              <th className="font-normal py-1">Bills held by</th>
+              <th className="font-normal py-1 text-right">Owed</th>
+              <th className="font-normal py-1 text-right">Over 30d</th>
+              <th className="font-normal py-1 text-right hidden sm:table-cell">Oldest</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-surface-700/40">
+            {r.holders.map((h) => (
+              <tr key={h.name}>
+                <td className="py-1.5 text-white">
+                  {h.name}
+                  {!h.active && <span className="ml-1.5 text-[10px] text-surface-400 border border-surface-600 rounded px-1">left</span>}
+                </td>
+                <td className="py-1.5 text-right text-white tabular-nums">{kes(h.owed)}</td>
+                <td className="py-1.5 text-right text-surface-300 tabular-nums">{h.over30 ? kes(h.over30) : "—"}</td>
+                <td className="py-1.5 text-right text-surface-300 tabular-nums hidden sm:table-cell">{h.oldestDays} days</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Card>
   );
+}
+
+function Products({ d }) {
+  const { top, lowMargin } = d.products;
+  return (
+    <Card title="What makes the money" subtitle="Top products by gross profit this month"
+      action={<MoreLink to="/products">Products</MoreLink>}>
+      {top.length ? (
+        <table className="w-full text-xs table-fixed sm:table-auto">
+          <thead>
+            <tr className="text-surface-400 text-left">
+              <th className="font-normal py-1">Product</th>
+              <th className="font-normal py-1 text-right hidden sm:table-cell">Sales</th>
+              <th className="font-normal py-1 text-right">Profit</th>
+              <th className="font-normal py-1 text-right">Margin</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-surface-700/40">
+            {top.map((p) => (
+              <tr key={p.id}>
+                <td className="py-1.5 pr-2 text-white truncate max-w-[9rem] sm:max-w-[14rem]">
+                  <Link to={`/products/${p.id}`} className="hover:underline">{p.name}</Link>
+                </td>
+                <td className="py-1.5 text-right text-surface-300 tabular-nums hidden sm:table-cell">{kes(p.sales)}</td>
+                <td className="py-1.5 text-right text-white tabular-nums">{p.noCost ? "—" : kes(p.profit)}</td>
+                <td className="py-1.5 text-right text-surface-300 tabular-nums">{p.marginPct == null || p.noCost ? "no cost" : `${p.marginPct}%`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="text-xs text-surface-400">No sales this month.</p>
+      )}
+      {lowMargin.length > 0 && (
+        <div className="mt-4 pt-3 border-t border-surface-700/50">
+          <p className="text-xs font-medium text-white flex items-center gap-1.5 mb-1.5">
+            <AlertTriangle size={12} style={{ color: "var(--viz-warning)" }} aria-hidden />
+            Selling well, earning little (under 25% margin)
+          </p>
+          {lowMargin.map((p) => (
+            <p key={p.id} className="flex justify-between gap-2 text-xs text-surface-400 py-0.5">
+              <Link to={`/products/${p.id}`} className="text-surface-300 hover:underline truncate">{p.name}</Link>
+              <span className="tabular-nums shrink-0">{kes(p.sales)} at <span className="text-white">{p.marginPct}%</span></span>
+            </p>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Stock({ d }) {
+  let body;
+  if (!d.stock?.tracked) {
+    body = (
+      <p className="text-xs text-surface-400">
+        No product shows stock on hand, so stock-outs and shrinkage can't be seen yet.
+        Record purchases and stock takes to see them here.
+      </p>
+    );
+  } else if (!d.stockOuts.length) {
+    body = (
+      <p className="flex items-center gap-2 text-xs text-surface-400">
+        <CheckCircle2 size={14} style={{ color: "var(--viz-good)" }} aria-hidden /> All the month's best sellers are in stock.
+      </p>
+    );
+  } else {
+    body = (
+      <ul className="divide-y divide-surface-700/40">
+        {d.stockOuts.slice(0, 8).map((s) => (
+          <li key={s.id} className="flex justify-between gap-2 text-xs py-1.5">
+            <span className="flex items-center gap-1.5 text-white truncate">
+              <PackageX size={12} style={{ color: "var(--viz-serious)" }} aria-hidden /> {s.name}
+            </span>
+            <span className="text-surface-400 tabular-nums shrink-0">sells ~{kes(s.dailySales)}/day</span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <Card title="Best sellers out of stock" subtitle="Top 30 sellers of the last 30 days"
+      action={<MoreLink to="/inventory">Inventory</MoreLink>}>
+      {body}
+    </Card>
+  );
+}
+
+// ── month picker ─────────────────────────────────────────────────────────────
+// Arrows plus month/year selects: works the same in every browser and on phones
+// (the native month input is a plain text box in some of them).
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const FIRST_YEAR = 2024;
+const shiftMonth = (ym, n) => {
+  const [y, m] = ym.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 };
 
-const formatCurrency = (value) =>
-  new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", minimumFractionDigits: 0 }).format(value || 0);
+function MonthPicker({ value, max, onChange }) {
+  const [y, m] = value.split("-").map(Number);
+  const [maxY, maxM] = max.split("-").map(Number);
+  const years = [];
+  for (let yr = maxY; yr >= Math.min(FIRST_YEAR, y); yr -= 1) years.push(yr);
+  const pick = (yr, mo) => {
+    // Picking the current year with a later month lands on the latest allowed month
+    const next = `${yr}-${String(mo).padStart(2, "0")}`;
+    onChange(next > max ? max : next);
+  };
+  const btn = "p-2 rounded-lg bg-surface-900 border border-surface-700 text-surface-400 hover:text-white disabled:opacity-40 disabled:hover:text-surface-400";
+  const sel = "bg-surface-900 border border-surface-700 rounded-lg pl-2 pr-1 py-1.5 text-sm text-white cursor-pointer";
+  return (
+    <div className="flex items-center gap-1.5">
+      <button type="button" className={btn} onClick={() => onChange(shiftMonth(value, -1))} title="Previous month" aria-label="Previous month">
+        <ChevronLeft size={14} />
+      </button>
+      <select className={sel} value={m} onChange={(e) => pick(y, Number(e.target.value))} aria-label="Month">
+        {MONTHS_SHORT.map((label, i) => (
+          <option key={label} value={i + 1} disabled={y === maxY && i + 1 > maxM}>{label}</option>
+        ))}
+      </select>
+      <select className={sel} value={y} onChange={(e) => pick(Number(e.target.value), m)} aria-label="Year">
+        {years.map((yr) => <option key={yr} value={yr}>{yr}</option>)}
+      </select>
+      <button type="button" className={btn} onClick={() => onChange(shiftMonth(value, 1))} disabled={value >= max}
+        title="Next month" aria-label="Next month">
+        <ChevronRight size={14} />
+      </button>
+    </div>
+  );
+}
 
-const fmtKes = (v) => {
-  if (!v) return "KES 0";
-  if (v >= 1_000_000) return `KES ${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1_000) return `KES ${(v / 1_000).toFixed(1)}k`;
-  return `KES ${Math.round(v)}`;
+// ── page ─────────────────────────────────────────────────────────────────────
+const DashboardPage = () => {
+  const [params, setParams] = useSearchParams();
+  const thisMonth = currentMonth();
+  const month = /^\d{4}-\d{2}$/.test(params.get("month") || "") ? params.get("month") : thisMonth;
+  const setMonth = (m) => {
+    if (!m || m > thisMonth) return;
+    setParams(m === thisMonth ? {} : { month: m }, { replace: true });
+  };
+
+  const { data: d, isLoading, isFetching, error, refetch } = useQuery({
+    queryKey: ["reports", "executive", month],
+    queryFn: () => fetchExecutive(month),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-white">Business pulse</h1>
+          <p className="text-sm text-surface-400">
+            {d
+              ? d.period.complete
+                ? `${monthName(d.month)} · full month`
+                : `${monthName(d.month)} · day ${d.period.daysElapsed} of ${d.period.daysInMonth}, to ${dayName(d.period.asOf)}`
+              : monthName(month)}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <MonthPicker value={month} max={thisMonth} onChange={setMonth} />
+          <button
+            onClick={() => refetch()}
+            className="p-2 rounded-lg bg-surface-900 border border-surface-700 text-surface-400 hover:text-white"
+            title="Refresh"
+          >
+            <RefreshCw size={14} className={isFetching ? "animate-spin" : ""} />
+          </button>
+          <Link to="/settings" className="p-2 rounded-lg bg-surface-900 border border-surface-700 text-surface-400 hover:text-white" title="Targets">
+            <Settings size={14} />
+          </Link>
+        </div>
+      </div>
+
+      {isLoading && <LoadingSpinner message="Reading the month..." />}
+      {error && !d && (
+        <Card>
+          <p className="text-sm text-white">Couldn't load the dashboard.</p>
+          <p className="text-xs text-surface-400 mt-1">{error.response?.data?.message || error.message}</p>
+        </Card>
+      )}
+
+      {d && (
+        <div className={`space-y-4 transition-opacity ${isFetching ? "opacity-70" : ""}`}>
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <SalesTile d={d} />
+            <MarginTile d={d} />
+            <CollectedTile d={d} />
+            <OwedTile d={d} />
+            <LeakageTile d={d} />
+          </div>
+
+          <Attention items={d.attention} />
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <TrendChart d={d} onPick={setMonth} />
+            <Rhythm d={d} />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Receivables d={d} />
+            <Products d={d} />
+          </div>
+
+          <Stock d={d} />
+        </div>
+      )}
+    </div>
+  );
 };
 
 export default DashboardPage;
