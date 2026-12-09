@@ -6,8 +6,9 @@
 #   bash scripts/backup/db-restore-test.sh              (newest daily dump)
 #   bash scripts/backup/db-restore-test.sh <file.dump>
 #
-# Needs a database user allowed to CREATE DATABASE (the app user usually is
-# on a self-managed server). Run it after setting up backups, then monthly.
+# Needs either a database user allowed to CREATE DATABASE, or root on the
+# database server (then the postgres admin account makes the scratch copy).
+# Run it after setting up backups, then monthly.
 set -euo pipefail
 
 API_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -35,24 +36,42 @@ eval "$(DATABASE_URL="$DATABASE_URL" node -e '
 
 SCRATCH="fairywren_restore_test"
 [ "$SCRATCH" != "$LIVE_DB" ] || { echo "Refusing: scratch name equals the live database" >&2; exit 1; }
-cleanup() { dropdb --if-exists "$SCRATCH" --maintenance-db="$LIVE_DB" 2>/dev/null || true; }
+
+# The scratch database is made by the app's own user when it may create
+# databases. Otherwise, when run as root against a database on this machine,
+# the postgres admin account does it (local peer login), so the app user
+# needs no extra rights. The dump is fed on stdin: postgres can't read /root.
+LOCAL=false
+case "$PGHOST" in localhost|127.0.0.1|::1|"") LOCAL=true ;; esac
+CAN_CREATE=$(psql -d "$LIVE_DB" -Atc "SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user" 2>/dev/null || echo f)
+if [ "$CAN_CREATE" = "t" ]; then
+  admin() { "$@"; }
+elif [ "$(id -u)" = "0" ] && $LOCAL && id postgres >/dev/null 2>&1; then
+  echo "App user may not create databases; using the postgres admin account for the scratch copy."
+  admin() { runuser -u postgres -- env -u PGHOST -u PGPORT -u PGUSER -u PGPASSWORD -u PGSSLMODE "$@"; }
+else
+  echo "This database user may not create databases. Run as root on the database server, or as a user with CREATEDB." >&2
+  exit 1
+fi
+
+cleanup() { admin dropdb --if-exists "$SCRATCH" 2>/dev/null || true; }
 trap cleanup EXIT
 
 echo "Restoring $(basename "$DUMP") into scratch database $SCRATCH..."
 cleanup
-createdb "$SCRATCH" --maintenance-db="$LIVE_DB"
+admin createdb "$SCRATCH"
 # --exit-on-error is off on purpose: extensions or roles missing on this
 # server are reported, the data itself is what we check below.
-pg_restore --no-owner --no-privileges --dbname="$SCRATCH" "$DUMP" 2> >(grep -v "^$" | tail -n 5 >&2) || true
+admin pg_restore --no-owner --no-privileges --dbname="$SCRATCH" < "$DUMP" 2> >(grep -v "^$" | tail -n 5 >&2) || true
 
 echo
 echo "Rows in the restored copy (live database in brackets):"
 for t in bills payments journal_entries products profiles; do
-  r=$(psql -d "$SCRATCH" -Atc "SELECT count(*) FROM $t" 2>/dev/null || echo "missing")
+  r=$(admin psql -d "$SCRATCH" -Atc "SELECT count(*) FROM $t" 2>/dev/null || echo "missing")
   l=$(psql -d "$LIVE_DB" -Atc "SELECT count(*) FROM $t" 2>/dev/null || echo "?")
   printf '  %-16s %10s  (%s)\n' "$t" "$r" "$l"
 done
-LAST=$(psql -d "$SCRATCH" -Atc "SELECT max(created_at) FROM bills" 2>/dev/null || echo "?")
+LAST=$(admin psql -d "$SCRATCH" -Atc "SELECT max(created_at) FROM bills" 2>/dev/null || echo "?")
 echo "  newest bill in backup: $LAST"
 echo
 echo "Restore test finished; scratch database dropped."

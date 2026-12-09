@@ -60,4 +60,4 @@ pg_restore --clean --if-exists --no-owner --no-privileges \
 pm2 start fairywren-api
 ```
 
-Before you do, `npm run backup:restore-test -- <file>` loads the dump into a throwaway database. It shows the row counts and the newest bill, so you can see what you are about to restore.
+Before you do, `npm run backup:restore-test -- <file>` loads the dump into a throwaway database. If the app's database user may not create databases, run it as root on the database server; it then uses the `postgres` admin account for the throwaway copy. It shows the row counts and the newest bill, so you can see what you are about to restore.
