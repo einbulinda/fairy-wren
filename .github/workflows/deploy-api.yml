@@ -36,5 +36,6 @@ jobs:
           ssh ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} "
             cd /var/www/fairywren-api &&
             npm ci --production &&
-            pm2 reload fairywren-api
+            pm2 reload fairywren-api &&
+            (bash scripts/backup/install-cron.sh || echo '::warning::Nightly database backup could not be scheduled')
           "

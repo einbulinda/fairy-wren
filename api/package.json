@@ -8,7 +8,9 @@
     "start": "node src/server.js",
     "dev": "nodemon server.js",
     "migrate": "node src/database/migrate.js",
-    "migrate:status": "node src/database/migrate.js --status"
+    "migrate:status": "node src/database/migrate.js --status",
+    "backup": "bash scripts/backup/db-backup.sh",
+    "backup:restore-test": "bash scripts/backup/db-restore-test.sh"
   },
   "jest": {
     "setupFilesAfterEnv": [

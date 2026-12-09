@@ -90,10 +90,6 @@ router.get("/reports/stock-take", controller.getStockTakeReports);
 router.get("/reports/adjustment-insights", controller.getAdjustmentInsights);
 router.get("/reports/stock-take/:id", controller.getStockTakeDetail);
 
-/* ======================================================
-   INVENTORY LEDGER
-   ====================================================== */
-router.get("/ledger", controller.getInventoryLedger);
 
 /* ======================================================
    REORDER LEVEL POLICIES

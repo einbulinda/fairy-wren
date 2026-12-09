@@ -8,9 +8,13 @@ jest.mock("../payments.command.repository");
 jest.mock("../payments.read.repository");
 jest.mock("../payments.bills.read.repository");
 jest.mock("../../audit/audit.repository");
+jest.mock("../../settings/settings.repository", () => ({ getByKey: jest.fn() }));
+
+const settingsRepo = require("../../settings/settings.repository");
 
 describe("Payments Service", () => {
   afterEach(() => jest.clearAllMocks());
+  beforeEach(() => settingsRepo.getByKey.mockResolvedValue({ data: null }));
 
   /* ===============================
      PROCESS PAYMENT
@@ -27,8 +31,7 @@ describe("Payments Service", () => {
     const result = await paymentsService.processPayments(
       {
         billId: "bill-1",
-        amount: 1000,
-        paymentMode: "cash",
+        payments: [{ method: "cash", amount: 1000 }],
       },
       {
         userId: "user-1",
@@ -61,8 +64,7 @@ describe("Payments Service", () => {
       paymentsService.processPayments(
         {
           billId: "bill-1",
-          amount: 500,
-          paymentMode: "cash",
+          payments: [{ method: "cash", amount: 500 }],
         },
         {
           userId: "u1",
@@ -70,6 +72,18 @@ describe("Payments Service", () => {
         },
       ),
     ).rejects.toThrow("FAILED_TO_PROCESS_PAYMENT");
+  });
+
+  it("refuses typed M-Pesa once the till notifications are required", async () => {
+    settingsRepo.getByKey.mockResolvedValue({ data: { value: "true" } });
+
+    await expect(
+      paymentsService.processPayments(
+        { billId: "bill-1", payments: [{ method: "mpesa", amount: 500 }] },
+        { userId: "u1" },
+      ),
+    ).rejects.toThrow("MPESA_IPN_REQUIRED");
+    expect(commandRepo.processPayment).not.toHaveBeenCalled();
   });
 
   /* ===============================

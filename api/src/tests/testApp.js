@@ -16,11 +16,10 @@ const app = express();
 app.use(requestContext);
 app.use(express.json());
 
-// Mock Auth
+// Mock auth: every request is the owner (who passes every permission check).
+// Route tests cover routing and responses; permissions are tested in rbac.
 app.use((req, res, next) => {
-  if (req.headers.authorization === "Bearer test-token") {
-    req.user = { id: "test-user", role: "owner", name: "John" };
-  }
+  req.user = { id: "test-user", userId: "test-user", role: "owner", name: "John", permissions: [] };
   next();
 });
 

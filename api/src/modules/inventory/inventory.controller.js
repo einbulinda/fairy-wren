@@ -5,7 +5,6 @@ const stockTakeService = require("./services/inventory.stocktake.service");
 const policiesService = require("./services/inventory.policies.service");
 const conversionsService = require("./services/inventory.conversions.service");
 const forecastRepo = require("./repos/inventory.forecast.repository");
-const ledgerService = require("../ledger/ledger.service");
 const { buildContext, respond } = require("../../utils/common");
 
 /* ======================================================
@@ -284,23 +283,6 @@ exports.getStockTakeDetail = async (req, res, next) => {
 exports.getStockTakeReports = async (req, res, next) => {
   try {
     const data = await stockTakeService.getAdjustmentsReport(req.query);
-    respond(res, 200, data);
-  } catch (err) {
-    next(err);
-  }
-};
-
-/* ======================================================
-   INVENTORY LEDGER
-   ====================================================== */
-
-/**
- * GET /inventory/ledger
- */
-exports.getInventoryLedger = async (req, res, next) => {
-  try {
-    const data = await ledgerService.getLedger(req.query);
-
     respond(res, 200, data);
   } catch (err) {
     next(err);

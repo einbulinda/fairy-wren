@@ -4,6 +4,9 @@ const auditRepo = require("../../audit/audit.repository");
 
 jest.mock("../users.repository");
 jest.mock("../../audit/audit.repository");
+jest.mock("../../settings/settings.repository", () => ({
+  getByKey: jest.fn().mockResolvedValue({ data: { value: "5000" } }),
+}));
 
 describe("Users Service", () => {
   const context = {
@@ -29,7 +32,7 @@ describe("Users Service", () => {
     auditRepo.log.mockResolvedValue({});
 
     const result = await service.create(
-      { name: "Alice", pin: "1234", role: "cashier" },
+      { name: "Alice", pin: "1234", role: "cashier", email: "alice@example.com" },
       context,
     );
 
@@ -54,6 +57,13 @@ describe("Users Service", () => {
     expect(result.name).toBe("Alice");
   });
 
+  test("requires an email", async () => {
+    await expect(
+      service.create({ name: "Carol", pin: "1234", role: "cashier" }, context),
+    ).rejects.toThrow("EMAIL_REQUIRED");
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
   test("fails when required fields are missing", async () => {
     await expect(service.create({ pin: "1234" }, context)).rejects.toThrow(
       "INVALID_USER_DATA",
@@ -66,7 +76,7 @@ describe("Users Service", () => {
     });
 
     await expect(
-      service.create({ name: "Bob", pin: "1234", role: "cashier" }, context),
+      service.create({ name: "Bob", pin: "1234", role: "cashier", email: "bob@example.com" }, context),
     ).rejects.toThrow("PIN_ALREADY_IN_USE");
   });
 
@@ -78,7 +88,7 @@ describe("Users Service", () => {
     });
 
     await expect(
-      service.create({ name: "Eve", pin: "6767", role: "manager" }, context),
+      service.create({ name: "Eve", pin: "6767", role: "manager", email: "eve@example.com" }, context),
     ).rejects.toThrow("PIN_ALREADY_IN_USE");
   });
 });

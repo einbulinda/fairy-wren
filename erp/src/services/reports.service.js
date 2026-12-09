@@ -11,15 +11,8 @@ export const fetchExecutive = async (month) => {
 };
 
 // ==========================================
-// OTHER REPORTS (unchanged)
+// FINANCIAL STATEMENTS AND Z REPORT
 // ==========================================
-
-export const fetchPerformanceComparisons = async (startDate, endDate) => {
-  const { data } = await api.get("/reports/performance-comparisons", {
-    params: { startDate, endDate },
-  });
-  return data.data;
-};
 
 export const fetchBalanceSheet = async (asOfDate) => {
   const { data } = await api.get("/reports/balance-sheet", {

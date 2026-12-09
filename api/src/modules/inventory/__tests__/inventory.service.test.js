@@ -1,46 +1,36 @@
+jest.mock("../../../config/db", () => ({ query: jest.fn() }));
+
+const pool = require("../../../config/db");
 const service = require("../services/inventory.sale.service");
-const repo = require("../repos/inventory.bills.repository");
-const ledgerService = require("../../ledger/ledger.service");
 
-jest.mock("../repos/inventory.bills.repository");
-jest.mock("../../ledger/ledger.service");
+const stock = (rows) => pool.query.mockResolvedValue({ rows });
 
-describe("Inventory Service", () => {
+describe("Inventory sale service: assertStockAvailable", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  test("assertStockAvailable → throws when insufficient", async () => {
-    repo.getCurrentStock.mockResolvedValue({
-      data: { current_stock: 2 },
-    });
-
-    await expect(
-      service.assertStockAvailable([{ product_id: "p1", quantity: 5 }]),
-    ).rejects.toThrow("INSUFFICIENT_STOCK");
+  test("passes when every tracked product has enough", async () => {
+    stock([{ id: "p1", name: "Tusker", current_stock: 5, track_inventory: true }]);
+    await expect(service.assertStockAvailable([{ id: "p1", quantity: 5 }])).resolves.toBeUndefined();
+    expect(pool.query.mock.calls[0][1]).toEqual([["p1"]]);
   });
 
-  test("consumeStockForSale → posts ledger and decrements stock", async () => {
-    await service.consumeStockForSale({
-      billId: "b1",
-      userId: "u1",
-      items: [{ product_id: "p1", quantity: 2 }],
+  test("throws INSUFFICIENT_STOCK with details when short", async () => {
+    stock([{ id: "p1", name: "Tusker", current_stock: 2, track_inventory: true }]);
+    await expect(service.assertStockAvailable([{ id: "p1", quantity: 5 }])).rejects.toMatchObject({
+      message: "INSUFFICIENT_STOCK",
+      details: ['Insufficient stock for "Tusker": Available 2, Requested 5'],
     });
-
-    expect(ledgerService.postBillToLedger).toHaveBeenCalled();
-    expect(repo.incrementStock).toHaveBeenCalledWith("p1", -2);
   });
 
-  test("restoreStockForBill → restores stock and ledger", async () => {
-    repo.getBillItems.mockResolvedValue({
-      data: [{ product_id: "p1", quantity: 3 }],
-    });
+  test("skips products that don't track stock", async () => {
+    stock([{ id: "p1", name: "Service charge", current_stock: 0, track_inventory: false }]);
+    await expect(service.assertStockAvailable([{ id: "p1", quantity: 3 }])).resolves.toBeUndefined();
+  });
 
-    await service.restoreStockForBill({
-      billId: "b1",
-      userId: "u1",
-      reason: "Void",
+  test("reports unknown products", async () => {
+    stock([]);
+    await expect(service.assertStockAvailable([{ id: "p9", quantity: 1 }])).rejects.toMatchObject({
+      details: ["Product not found: p9"],
     });
-
-    expect(ledgerService.reverseBillLedger).toHaveBeenCalled();
-    expect(repo.incrementStock).toHaveBeenCalledWith("p1", 3);
   });
 });

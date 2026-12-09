@@ -5,19 +5,6 @@ export const useStockTake = () => {
   const [stockTake, setStockTake] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  const startStockTake = async () => {
-    setLoading(true);
-    const data = await inventoryService.createStockTake();
-    setStockTake(data);
-    setLoading(false);
-    return data;
-  };
-
-  const saveItems = async (items) => {
-    if (!stockTake) throw new Error("No active stock take");
-    await inventoryService.addStockTakeItems(stockTake.id, items);
-  };
-
   /* Updated Stock Take Method */
 
   const createStockTakeSession = async (payload) => {
@@ -65,9 +52,6 @@ export const useStockTake = () => {
   return {
     stockTake,
     loading,
-    startStockTake,
-    saveItems,
-
     createStockTakeSession,
     recordStockTakeItem,
     completeStockTake,

@@ -12,7 +12,7 @@ describe("Inventory Stock Service", () => {
       error: null,
     });
 
-    const { data } = await stockService.getInventoryItems();
+    const data = await stockService.getInventoryItems();
 
     expect(data).toHaveLength(1);
     expect(productsRepo.getTrackedStock).toHaveBeenCalled();
