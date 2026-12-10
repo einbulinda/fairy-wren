@@ -17,6 +17,7 @@ exports.listAccounts = async (filters = {}) => {
     `
     SELECT
       c.id, c.name, c.phone, c.email, c.notes, c.created_at,
+      c.credit_limit, c.director_profile_id, d.name AS director_name,
       COUNT(b.id) FILTER (WHERE b.status <> 'void')::int               AS total_bills,
       COUNT(b.id) FILTER (WHERE b.status IN ('open','awaiting_confirmation'))::int AS open_bills,
       COALESCE(SUM(bt.total)      FILTER (WHERE b.status <> 'void'), 0) AS total_billed,
@@ -24,10 +25,11 @@ exports.listAccounts = async (filters = {}) => {
       COALESCE(SUM(bt.balance_due) FILTER (WHERE b.status NOT IN ('void', 'written_off')), 0) AS balance_due,
       MAX(b.created_at) FILTER (WHERE b.status <> 'void')              AS last_visit
     FROM customers c
+    LEFT JOIN profiles d ON d.id = c.director_profile_id
     LEFT JOIN bills b ON b.customer_id = c.id
     LEFT JOIN bill_totals bt ON bt.bill_id = b.id
     ${whereClause}
-    GROUP BY c.id
+    GROUP BY c.id, d.name
     ORDER BY balance_due DESC, last_visit DESC NULLS LAST
     `,
     params

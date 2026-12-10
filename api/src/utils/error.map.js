@@ -112,6 +112,7 @@ const ERROR_MAP = {
   INVALID_BILL_STATUS: { status: 400, message: "Invalid bill status" },
   INVALID_DATE_RANGE: { status: 400, message: "Choose a valid date range" },
   BILL_OWNER_INVALID: { status: 400, message: "Choose an active POS user as the bill's owner" },
+  CUSTOMER_NOT_FOUND: { status: 404, message: "That customer profile no longer exists. Pick the customer again." },
   BILL_OWNER_IS_OWNER: { status: 400, message: "Bills can't be opened in an Owner's name. Choose the waiter holding the table." },
   BILL_TRANSFER_SAME_OWNER: { status: 400, message: "The bill already belongs to that waiter" },
   BILL_TRANSFER_LIMIT: { status: 409, message: "This bill has already changed owner 3 times, the most allowed" },

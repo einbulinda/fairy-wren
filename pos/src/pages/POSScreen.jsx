@@ -39,6 +39,7 @@ import CustomerBillsView from "../components/bills/CustomerBillsView";
 import { submitBillPayments } from "@/utils/mpesa";
 import { mpesaErrorMessage } from "@/services/mpesa.service";
 import { formatCurrency, titleCase } from "@/utils/common";
+import CustomerCreditPicker from "@/components/bills/CustomerCreditPicker";
 
 // subView: "sale" | "customer-bills" | "confirm-payments"
 const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
@@ -102,6 +103,8 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
   const [showOpenBillsModal, setShowOpenBillsModal] = useState(false);
   const [showNewBillModal, setShowNewBillModal] = useState(false);
   const [newBillCustomerName, setNewBillCustomerName] = useState("");
+  // Credit of the customer the new bill is for (from the name picker), or null
+  const [newBillCredit, setNewBillCredit] = useState(null);
   // Waiter holding the table (the bill's owner); defaults to me
   const [newBillOwnerId, setNewBillOwnerId] = useState(null);
   const [transferMode, setTransferMode] = useState(null); // null | "request" | "pending"
@@ -202,6 +205,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
 
   const handleStartNewBill = () => {
     setNewBillCustomerName("");
+    setNewBillCredit(null);
     setNewBillOwnerId(user?.id ?? null);
     setShowNewBillModal(true);
   };
@@ -214,7 +218,11 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     setIsCreatingBill(true);
     try {
       const ownerId = newBillOwnerId || user?.id;
-      const newBill = await createBill({ customer_name: newBillCustomerName.trim(), owner_id: ownerId });
+      const newBill = await createBill({
+        customer_name: newBillCustomerName.trim(),
+        owner_id: ownerId,
+        ...(newBillCredit ? { customer_id: newBillCredit.customer.id } : {}),
+      });
       setActiveBill(newBill);
       setCurrentRoundItems([]);
       setShowNewBillModal(false);
@@ -231,7 +239,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
     } finally {
       setIsCreatingBill(false);
     }
-  }, [newBillCustomerName, newBillOwnerId, user?.id, createBill, reloadBills]);
+  }, [newBillCustomerName, newBillCredit, newBillOwnerId, user?.id, createBill, reloadBills]);
 
   const liveBill = useMemo(() => {
     if (!activeBill) return null;
@@ -998,23 +1006,17 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
 
       {showNewBillModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center">
-          <div className="bg-gray-900 rounded-2xl border border-purple-500/30 p-6 max-w-sm w-full mx-4 shadow-2xl">
+          <div className="bg-gray-900 rounded-2xl border border-purple-500/30 p-6 max-w-md w-full mx-4 shadow-2xl max-h-[90vh] overflow-y-auto">
             <h2 className="text-2xl font-bold text-white mb-2">Create New Bill</h2>
             <p className="text-sm text-gray-400 mb-6">Enter customer name or table number</p>
             <div className="space-y-4">
-              <input
-                type="text"
-                placeholder="Customer name or table number"
+              <CustomerCreditPicker
                 value={newBillCustomerName}
-                onChange={(e) => setNewBillCustomerName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && newBillCustomerName.trim()) handleCreateNewBill();
-                  if (e.key === "Escape") setShowNewBillModal(false);
-                }}
-                autoFocus
+                onChange={setNewBillCustomerName}
+                onCredit={setNewBillCredit}
+                onSubmit={handleCreateNewBill}
+                onCancel={() => setShowNewBillModal(false)}
                 disabled={isCreatingBill}
-                className="w-full px-4 py-3 bg-gray-800/60 border border-purple-500/30 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 transition-all disabled:opacity-50"
-                aria-label="Customer name"
               />
               <label className="block">
                 <span className="text-xs text-gray-400">Bill for (waiter holding the table)</span>
@@ -1058,7 +1060,7 @@ const POSScreen = ({ subView = "sale", onSwitchToSale }) => {
                   {isCreatingBill ? (
                     <><div className="w-4 h-4 border-2 border-gray-400 border-t-white rounded-full animate-spin" />Creating...</>
                   ) : (
-                    <><Plus size={18} />Create Bill</>
+                    <><Plus size={18} />{newBillCredit?.warnings?.length ? "Open bill anyway" : "Create Bill"}</>
                   )}
                 </button>
               </div>

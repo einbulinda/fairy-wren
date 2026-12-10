@@ -6,9 +6,15 @@ jest.mock("../../mpesa/mpesa.repository", () => ({ billHasActiveAllocations: jes
 jest.mock("../../auth/auth.service", () => ({ verifyPinForAction: jest.fn() }));
 jest.mock("../../../websocket/socket.server", () => ({ broadcast: jest.fn() }));
 jest.mock("../../collections/collections.service", () => ({ assertCanServe: jest.fn().mockResolvedValue(undefined) }));
+jest.mock("../../customers/customers.credit.service", () => ({
+  resolveName: jest.fn().mockResolvedValue(null),
+  getCredit: jest.fn().mockResolvedValue(null),
+}));
 jest.mock("../../../utils/ownerMail", () => ({ sendToOwners: jest.fn().mockResolvedValue({ sent: true }), erpUrl: (p) => p }));
 
 const repo = require("../bills.repository");
+const customerCredit = require("../../customers/customers.credit.service");
+const auditRepo = require("../../audit/audit.repository");
 const authService = require("../../auth/auth.service");
 const service = require("../bills.service");
 
@@ -32,6 +38,62 @@ beforeEach(() => {
   repo.touchBill.mockResolvedValue(undefined);
   repo.getProfileNames.mockResolvedValue({});
   repo.decideOwnerTransfer.mockImplementation(async ({ decision }) => ({ status: decision, owner_id: AMY }));
+  customerCredit.resolveName.mockResolvedValue(null);
+  customerCredit.getCredit.mockResolvedValue(null);
+});
+
+describe("createBill: customer profile", () => {
+  const CUST = "66666666-6666-4666-8666-666666666666";
+  const credit = { customer: { id: CUST }, band: "amber", outstanding: 3200, warnings: [{ code: "AMBER" }, { code: "PENDING" }] };
+
+  it("links a typed name (or alias) to its profile and records the warnings shown", async () => {
+    customerCredit.resolveName.mockResolvedValue(CUST);
+    customerCredit.getCredit.mockResolvedValue(credit);
+
+    await service.createBill({ customer_name: "eins" }, waiter);
+
+    expect(customerCredit.resolveName).toHaveBeenCalledWith("eins");
+    expect(repo.createBill).toHaveBeenCalledWith(expect.objectContaining({ customer_name: "eins", customer_id: CUST }));
+    expect(auditRepo.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: "BILL_CREATED",
+      metadata: { customer_id: CUST, credit_band: "amber", outstanding: 3200, credit_warnings: ["AMBER", "PENDING"] },
+    }));
+  });
+
+  it("uses the profile picked at the POS without matching the name", async () => {
+    customerCredit.getCredit.mockResolvedValue(credit);
+
+    await service.createBill({ customer_name: "Mr W", customer_id: CUST }, waiter);
+
+    expect(customerCredit.resolveName).not.toHaveBeenCalled();
+    expect(repo.createBill).toHaveBeenCalledWith(expect.objectContaining({ customer_id: CUST }));
+  });
+
+  it("opens an unknown name without a profile", async () => {
+    await service.createBill({ customer_name: "Walk-in" }, waiter);
+    expect(repo.createBill.mock.calls[0][0]).not.toHaveProperty("customer_id");
+  });
+
+  it("refuses a picked profile that no longer exists", async () => {
+    await expect(service.createBill({ customer_name: "X", customer_id: CUST }, waiter)).rejects.toThrow("CUSTOMER_NOT_FOUND");
+    expect(repo.createBill).not.toHaveBeenCalled();
+  });
+
+  it("keeps the picked profile when the credit lookup fails", async () => {
+    customerCredit.getCredit.mockRejectedValue(new Error("db down"));
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    await service.createBill({ customer_name: "X", customer_id: CUST }, waiter);
+    expect(repo.createBill).toHaveBeenCalledWith(expect.objectContaining({ customer_id: CUST }));
+    console.error.mockRestore();
+  });
+
+  it("still opens the bill when the credit lookup fails", async () => {
+    customerCredit.resolveName.mockRejectedValue(new Error("db down"));
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    await service.createBill({ customer_name: "Steve" }, waiter);
+    expect(repo.createBill).toHaveBeenCalled();
+    console.error.mockRestore();
+  });
 });
 
 describe("createBill: owner", () => {

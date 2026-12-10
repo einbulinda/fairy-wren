@@ -53,3 +53,27 @@ export const linkBillsToAccount = async ({ id, billIds }) => {
   const { data } = await api.post(`/customers/${id}/link-bills`, { billIds });
   return data.data ?? data;
 };
+
+// ── Credit ────────────────────────────────────────────────────────────────
+
+/** Score, balance, warnings the POS shows, limit, director link and aliases. */
+export const fetchCustomerCredit = async (id) => {
+  const { data } = await api.get(`/customers/${id}/credit`);
+  return data.data ?? data;
+};
+
+/** Owners only: { credit_limit (null = no limit), director_profile_id (null = none) } */
+export const updateCustomerCredit = async ({ id, ...payload }) => {
+  const { data } = await api.patch(`/customers/${id}/credit`, payload);
+  return data.data ?? data;
+};
+
+export const addCustomerAlias = async ({ id, alias }) => {
+  const { data } = await api.post(`/customers/${id}/aliases`, { alias });
+  return data.data ?? data;
+};
+
+export const removeCustomerAlias = async ({ id, aliasId }) => {
+  const { data } = await api.delete(`/customers/${id}/aliases/${aliasId}`);
+  return data.data ?? data;
+};

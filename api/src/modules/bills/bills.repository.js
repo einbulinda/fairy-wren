@@ -434,6 +434,16 @@ exports.listBillsByDateRange = async (startDate, endDate) => {
 
 /* ---------- Sale Posting RPCs ---------- */
 
+/** Removes a round whose items or sale could not be saved (items cascade). */
+exports.deleteRound = async (roundId) => {
+  try {
+    await pool.query("DELETE FROM rounds WHERE id = $1", [roundId]);
+    return { error: null };
+  } catch (error) {
+    return { error };
+  }
+};
+
 exports.postRoundSale = async (roundId) => {
   try {
     const { rows } = await pool.query("SELECT * FROM post_round_sale($1)", [

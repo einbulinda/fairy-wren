@@ -1,5 +1,7 @@
 exports.CreateBillDTO = (payload) => ({
   customer_name: payload.customer_name || null,
+  // Customer profile picked at the POS (optional; a typed name is matched too)
+  customer_id: payload.customer_id || null,
   // Waiter holding the table (defaults to the person entering the bill)
   owner_id: payload.owner_id || null,
 });

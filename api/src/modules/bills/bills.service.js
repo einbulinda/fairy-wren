@@ -12,6 +12,7 @@ const {
 const authService = require("../auth/auth.service");
 const ownerMail = require("../../utils/ownerMail");
 const collectionsService = require("../collections/collections.service");
+const customerCredit = require("../customers/customers.credit.service");
 
 // Lazy load broadcast to ensure socket server is initialized first
 let broadcast;
@@ -41,11 +42,27 @@ exports.createBill = async (payload, context) => {
   // Enforce mode: nobody with a revoked credit limit takes on new debt.
   await collectionsService.assertCanServe([ownerId, context.userId]);
 
+  // Customer profile: the one picked at the POS, else the one the typed name
+  // (or an alias of it) belongs to. Its credit warnings were shown before the
+  // bill was opened; they are recorded with the bill below.
+  let credit = null;
+  let lookedUp = false;
+  try {
+    const customerId = dto.customer_id || (await customerCredit.resolveName(dto.customer_name));
+    if (customerId) credit = await customerCredit.getCredit(customerId);
+    lookedUp = true;
+  } catch (err) {
+    // Never stop a sale over the credit check
+    console.error("[BillsService] customer credit lookup failed:", err.message);
+  }
+  if (dto.customer_id && lookedUp && !credit) throw new Error("CUSTOMER_NOT_FOUND");
+
   const { data, error } = await repo.createBill({
     customer_name: dto.customer_name,
     status: "open",
     created_by: context.userId,
     owner_id: ownerId,
+    ...(credit ? { customer_id: credit.customer.id } : dto.customer_id ? { customer_id: dto.customer_id } : {}),
   });
 
   if (error) throw new Error("FAILED_TO_CREATE_BILL");
@@ -70,6 +87,15 @@ exports.createBill = async (payload, context) => {
     action: "BILL_CREATED",
     performed_by: context.userId,
     correlation_id: context.correlationId,
+    metadata: credit
+      ? {
+          customer_id: credit.customer.id,
+          credit_band: credit.band,
+          outstanding: credit.outstanding,
+          // Opened despite these warnings
+          credit_warnings: credit.warnings.map((w) => w.code),
+        }
+      : undefined,
   });
 
   return data;
@@ -504,9 +530,21 @@ exports.addRound = async (billId, payload, context) => {
     price: item.price,
   }));
 
+  // A round that can't be saved whole, or whose sale can't be posted, is
+  // removed again: otherwise the bill would show items that were never
+  // charged or taken from stock, and a retry would add them twice.
+  const discardRound = async (reason, err) => {
+    console.error(`[BillsService] ${reason} for round ${round.id} on bill ${billId}:`, err?.message || err);
+    const { error: delError } = await repo.deleteRound(round.id);
+    if (delError) console.error(`[BillsService] could not remove round ${round.id}:`, delError.message);
+  };
+
   const { error: itemsError } = await repo.insertRoundItems(items);
 
-  if (itemsError) throw new Error("FAILED_TO_ADD_ROUND_ITEMS");
+  if (itemsError) {
+    await discardRound("round items not saved", itemsError);
+    throw new Error("FAILED_TO_ADD_ROUND_ITEMS");
+  }
 
   /**
    * 5. Post inventory deduction + revenue recognition at point of service
@@ -514,6 +552,7 @@ exports.addRound = async (billId, payload, context) => {
    */
   const { error: saleError } = await repo.postRoundSale(round.id);
   if (saleError) {
+    await discardRound("sale not posted", saleError);
     throw new Error("FAILED_TO_POST_ROUND_SALE");
   }
 

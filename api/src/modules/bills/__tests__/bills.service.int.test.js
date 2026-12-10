@@ -82,9 +82,32 @@ describe("Bills ↔ Inventory Integration", () => {
     billsRepo.insertRoundItems.mockResolvedValue({});
     billsRepo.postRoundSale.mockResolvedValue({ error: new Error("db") });
 
+    billsRepo.deleteRound.mockResolvedValue({ error: null });
+    jest.spyOn(console, "error").mockImplementation(() => {});
+
     await expect(
       billsService.addRound("bill-1", { items: [{ id: "p1", quantity: 1, price: 50 }] }, context),
     ).rejects.toThrow("FAILED_TO_POST_ROUND_SALE");
+    // The unposted round is taken off the bill again
+    expect(billsRepo.deleteRound).toHaveBeenCalledWith("round-2");
+    expect(auditRepo.log).not.toHaveBeenCalled();
+    console.error.mockRestore();
+  });
+
+  test("addRound → removes the round when its items cannot be saved", async () => {
+    inventoryService.assertStockAvailableForBill.mockResolvedValue();
+    billsRepo.getNextRoundNumber.mockResolvedValue(3);
+    billsRepo.createRound.mockResolvedValue({ data: { id: "round-3" } });
+    billsRepo.insertRoundItems.mockResolvedValue({ error: new Error("db") });
+    billsRepo.deleteRound.mockResolvedValue({ error: null });
+    jest.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(
+      billsService.addRound("bill-1", { items: [{ id: "p1", quantity: 1, price: 50 }] }, context),
+    ).rejects.toThrow("FAILED_TO_ADD_ROUND_ITEMS");
+    expect(billsRepo.deleteRound).toHaveBeenCalledWith("round-3");
+    expect(billsRepo.postRoundSale).not.toHaveBeenCalled();
+    console.error.mockRestore();
   });
 
   test("voidBill → reverses the sale, voids the bill and records why", async () => {

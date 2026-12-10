@@ -21,6 +21,11 @@ import {
   Pencil,
   Trash2,
   Eye,
+  AlertOctagon,
+  AlertTriangle,
+  Crown,
+  UserRound,
+  Banknote,
 } from "lucide-react";
 import {
   fetchCustomerAccounts,
@@ -33,7 +38,13 @@ import {
   fetchUnlinkedNames,
   fetchUnlinkedBillsForName,
   linkBillsToAccount,
+  fetchCustomerCredit,
+  updateCustomerCredit,
+  addCustomerAlias,
+  removeCustomerAlias,
 } from "@/services/customers.service";
+import { useAuth } from "@/hooks/useAuth";
+import { useUsers } from "@/hooks/useUsers";
 import { fmtNumber as fmt, fmtDate } from "@/utils/formatters";
 import { MobileCard, MobileCardList } from "@/components/shared/MobileCard";
 
@@ -59,6 +70,185 @@ const Avatar = ({ name, size = "md" }) => {
   return (
     <div className={`${sz} rounded-full bg-primary-600/20 flex items-center justify-center shrink-0`}>
       <span className="font-bold text-primary-400">{(name || "?")[0].toUpperCase()}</span>
+    </div>
+  );
+};
+
+// ─── Credit score ──────────────────────────────────────────────────────────
+
+// Status colours come from the dashboard's light/dark tokens; each band
+// carries an icon and a label, never colour alone.
+const BAND = {
+  green: { label: "Good payer", icon: CheckCircle2, color: "var(--viz-good)" },
+  amber: { label: "Amber", icon: AlertTriangle, color: "var(--viz-warning)" },
+  red: { label: "Red", icon: AlertOctagon, color: "var(--viz-critical)" },
+  new: { label: "No history", icon: UserRound, color: "var(--color-surface-400)" },
+};
+
+const CreditBadge = ({ band, director, days }) => {
+  if (director) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-surface-600 px-2 py-0.5 text-[10px] font-medium text-white whitespace-nowrap">
+        <Crown size={11} className="text-primary-400" aria-hidden /> Director
+      </span>
+    );
+  }
+  const b = BAND[band] || BAND.new;
+  const Icon = b.icon;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-surface-600 px-2 py-0.5 text-[10px] font-medium text-white whitespace-nowrap"
+      title={days != null ? `Pays in ${days} days on average` : undefined}>
+      <Icon size={11} style={{ color: b.color }} aria-hidden /> {b.label}
+      {days != null && band !== "new" && <span className="text-surface-400 font-normal">· {days}d</span>}
+    </span>
+  );
+};
+
+const errMsg = (e) => e?.response?.data?.message || e?.response?.data?.error?.message || e.message;
+
+/** Credit standing, limit, director link and aliases of one customer. */
+const CreditSection = ({ account }) => {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const isOwner = user?.role === "owner";
+  const { data: credit, isLoading } = useQuery({
+    queryKey: ["customer-credit", account.id],
+    queryFn: () => fetchCustomerCredit(account.id),
+    staleTime: 30 * 1000,
+  });
+  const { data: users = [] } = useUsers();
+  const directors = users.filter((u) => ["owner", "director"].includes(u.role));
+  const [limit, setLimit] = useState(null); // null = not being edited
+  const [alias, setAlias] = useState("");
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["customer-credit", account.id] });
+    qc.invalidateQueries({ queryKey: ["customers"] });
+  };
+  const save = useMutation({
+    mutationFn: (payload) => updateCustomerCredit({ id: account.id, ...payload }),
+    onSuccess: () => { refresh(); setLimit(null); toast.success("Saved"); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const addAlias = useMutation({
+    mutationFn: (a) => addCustomerAlias({ id: account.id, alias: a }),
+    onSuccess: () => { refresh(); setAlias(""); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const dropAlias = useMutation({
+    mutationFn: (aliasId) => removeCustomerAlias({ id: account.id, aliasId }),
+    onSuccess: refresh,
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  if (isLoading || !credit) {
+    return <div className="px-4 py-3 text-xs text-surface-500">{isLoading ? "Loading credit…" : "No credit data"}</div>;
+  }
+  const c = credit.customer;
+  const input = "bg-surface-900 border border-surface-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-primary-500";
+
+  return (
+    <div className="px-4 py-3 space-y-3 border-b border-surface-700">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <CreditBadge band={credit.band} director={c.isDirector} />
+          <span className="text-xs text-surface-400">
+            {c.isDirector
+              ? `${c.directorName || "Director"} · no warnings at the POS`
+              : credit.avgDaysToPay != null
+                ? `Pays in ${credit.avgDaysToPay} days on average (${credit.scoredBills} bills, 12 months)`
+                : "No payment history yet"}
+          </span>
+        </div>
+        {credit.cashOnly && (
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-white">
+            <Banknote size={12} style={{ color: "var(--viz-critical)" }} aria-hidden /> Cash only
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        <div className="rounded-lg bg-surface-900/60 border border-surface-700 px-3 py-2">
+          <p className="text-surface-400">Outstanding</p>
+          <p className="text-white font-semibold tabular-nums">{fmt(credit.outstanding)}</p>
+          <p className="text-[10px] text-surface-500">{credit.openBills} open bill{credit.openBills === 1 ? "" : "s"}, including ones under other names</p>
+        </div>
+        <div className="rounded-lg bg-surface-900/60 border border-surface-700 px-3 py-2">
+          <p className="text-surface-400">Written off</p>
+          <p className="text-white font-semibold tabular-nums">{fmt(credit.writtenOff.amount)}</p>
+          <p className="text-[10px] text-surface-500">{credit.writtenOff.bills} bill{credit.writtenOff.bills === 1 ? "" : "s"}</p>
+        </div>
+      </div>
+
+      {credit.warnings.length > 0 && (
+        <div>
+          <p className="text-[10px] font-semibold text-surface-400 uppercase tracking-wider mb-1">The POS warns</p>
+          <ul className="space-y-1">
+            {credit.warnings.map((w) => (
+              <li key={w.code} className="flex gap-1.5 text-xs">
+                {w.severity === "critical"
+                  ? <AlertOctagon size={12} className="mt-0.5 shrink-0" style={{ color: "var(--viz-critical)" }} aria-hidden />
+                  : <AlertTriangle size={12} className="mt-0.5 shrink-0" style={{ color: "var(--viz-warning)" }} aria-hidden />}
+                <span><span className="text-white">{w.title}.</span> <span className="text-surface-400">{w.detail}</span></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Credit limit */}
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-surface-400">Credit limit</span>
+        {isOwner && limit !== null ? (
+          <span className="flex items-center gap-1.5">
+            <input type="number" min="0" step="100" value={limit} onChange={(e) => setLimit(e.target.value)}
+              placeholder="No limit" className={`${input} w-28 text-right`} aria-label="Credit limit" autoFocus />
+            <button onClick={() => save.mutate({ credit_limit: limit === "" ? null : Number(limit) })}
+              disabled={save.isPending} className="px-2 py-1 rounded-lg bg-primary-600 text-white">Save</button>
+            <button onClick={() => setLimit(null)} className="p-1 text-surface-400 hover:text-white" aria-label="Cancel"><X size={12} /></button>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <span className="text-white tabular-nums">{c.creditLimit == null ? "No limit" : c.creditLimit === 0 ? "None (cash only)" : fmt(c.creditLimit)}</span>
+            {isOwner && (
+              <button onClick={() => setLimit(c.creditLimit == null ? "" : String(c.creditLimit))}
+                className="p-1 text-surface-400 hover:text-white" aria-label="Edit credit limit"><Pencil size={11} /></button>
+            )}
+          </span>
+        )}
+      </div>
+
+      {/* Director link */}
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-surface-400">Director</span>
+        {isOwner ? (
+          <select value={c.isDirector ? (directors.find((d) => d.name === c.directorName)?.id || "") : ""}
+            onChange={(e) => save.mutate({ director_profile_id: e.target.value || null })}
+            disabled={save.isPending} className={`${input} max-w-[12rem]`} aria-label="Director">
+            <option value="">Not a director</option>
+            {directors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        ) : (
+          <span className="text-white">{c.isDirector ? c.directorName : "Not a director"}</span>
+        )}
+      </div>
+
+      {/* Aliases */}
+      <div className="text-xs">
+        <p className="text-surface-400 mb-1">Also known as <span className="text-surface-500">(names typed at the POS that mean this customer)</span></p>
+        <div className="flex flex-wrap gap-1.5">
+          {(credit.aliases || []).map((a) => (
+            <span key={a.id} className="inline-flex items-center gap-1 rounded-full bg-surface-700 px-2 py-0.5 text-white">
+              {a.alias}
+              <button onClick={() => dropAlias.mutate(a.id)} className="text-surface-400 hover:text-red-400" aria-label={`Remove ${a.alias}`}><X size={10} /></button>
+            </span>
+          ))}
+          <form onSubmit={(e) => { e.preventDefault(); if (alias.trim()) addAlias.mutate(alias.trim()); }} className="inline-flex items-center gap-1">
+            <input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="Add a name" className={`${input} w-28`} aria-label="Add alias" />
+            <button type="submit" disabled={!alias.trim() || addAlias.isPending} className="p-1 text-primary-400 disabled:opacity-40" aria-label="Add alias"><Plus size={12} /></button>
+          </form>
+        </div>
+      </div>
     </div>
   );
 };
@@ -292,6 +482,8 @@ const AccountDetail = ({ account, onClose, onEdit, onUnlink }) => {
           </p>
         </div>
       </div>
+
+      <CreditSection account={account} />
 
       {/* Status filter */}
       <div className="flex gap-1.5 px-3 py-2 border-b border-surface-700 shrink-0 overflow-x-auto scrollbar-hide">
@@ -775,6 +967,7 @@ const AccountsTab = () => {
                   <thead>
                     <tr className="border-b border-surface-700 bg-surface-900/40">
                       <th className="text-left px-4 py-3 text-xs font-semibold text-surface-400 uppercase tracking-wider">Customer</th>
+                      <th className="text-left px-4 py-3 text-xs font-semibold text-surface-400 uppercase tracking-wider">Credit</th>
                       <th className="text-right px-4 py-3 text-xs font-semibold text-surface-400 uppercase tracking-wider">Bills</th>
                       <th className="text-right px-4 py-3 text-xs font-semibold text-surface-400 uppercase tracking-wider">Billed</th>
                       <th className="text-right px-4 py-3 text-xs font-semibold text-surface-400 uppercase tracking-wider">Paid</th>
@@ -797,6 +990,9 @@ const AccountsTab = () => {
                                 {c.phone && <p className="text-[10px] text-surface-500">{c.phone}</p>}
                               </div>
                             </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <CreditBadge band={c.credit_band} director={c.is_director} days={c.avg_days_to_pay} />
                           </td>
                           <td className="px-4 py-3 text-right tabular-nums">
                             <div className="flex items-center justify-end gap-2">
@@ -840,6 +1036,7 @@ const AccountsTab = () => {
                           <Avatar name={c.name} size="sm" />
                           <div className="min-w-0">
                             <p className="font-medium text-white text-sm truncate">{c.name}</p>
+                            <div className="mt-0.5"><CreditBadge band={c.credit_band} director={c.is_director} days={c.avg_days_to_pay} /></div>
                             {c.phone && <p className="text-[10px] text-surface-500">{c.phone}</p>}
                           </div>
                         </div>
