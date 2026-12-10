@@ -199,6 +199,11 @@ const StaffDebt = ({ g }) => {
                       {b.extended && " (extended)"}
                     </p>
                     {b.recoveryStatus && <p className="text-[11px] text-amber-300">recovery {b.recoveryStatus}</p>}
+                    {b.management && (
+                      <p className="text-[11px] text-sky-300">
+                        Management: {titleCase(b.management.responsibleName)} by {fmtDay(b.management.dueDate)}
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-2 text-right text-surface-300">{fmt(b.total)}</td>
                   <td className="px-4 py-2 text-right font-semibold text-amber-300">{fmt(b.owed)}</td>

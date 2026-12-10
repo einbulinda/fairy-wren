@@ -82,3 +82,29 @@ export const fetchCheckpointLog = async (range = {}) => {
   const { data } = await api.get("/collections/reports/checkpoints", { params: range });
   return data.data;
 };
+
+/* ── Management checkpoint (ERP → Collections) ── */
+
+/** GET /collections/management → { today, maxDueDate, staff, totals, bills } */
+export const fetchManagementBills = async () => {
+  const { data } = await api.get("/collections/management");
+  return data.data;
+};
+
+/** GET /collections/management/bills/:id/contact → { contact, source } | { contact: null } */
+export const fetchSuggestedContact = async (billId) => {
+  const { data } = await api.get(`/collections/management/bills/${billId}/contact`);
+  return data.data;
+};
+
+/** PUT /collections/management/bills/:id { responsibleProfileId? | responsibleName?, customerContact?, remarks, dueDate } */
+export const saveCollectionDetails = async ({ billId, ...body }) => {
+  const { data } = await api.put(`/collections/management/bills/${billId}`, body);
+  return data.data;
+};
+
+/** POST /collections/management/bills/:id/release { note? }: back to the staff member's checkpoint */
+export const releaseCollection = async ({ billId, note }) => {
+  const { data } = await api.post(`/collections/management/bills/${billId}/release`, { note });
+  return data.data;
+};

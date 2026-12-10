@@ -202,6 +202,11 @@ const CAPABILITIES = [
     label: "Manage M-Pesa",
     description: "Reverses wrong M-Pesa matches, sees full phone numbers, views the M-Pesa register and pays out staff tips",
   },
+  {
+    key: "manage_collections",
+    label: "Manage Collections",
+    description: "ERP → Collections: takes over collecting open bills (responsible party, customer contact, remarks, due date). Those bills leave the staff member's POS checkpoint. Not on their own bills.",
+  },
 ];
 
 const formatCurrency = (value) =>

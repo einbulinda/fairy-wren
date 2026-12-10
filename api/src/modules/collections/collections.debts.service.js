@@ -127,6 +127,10 @@ exports.getDebts = async (context) => {
       extended: s.extended,
       dueState: s.state,
       recoveryStatus: b.recovery_status,
+      // Management is collecting it (ERP → Collections)
+      management: b.management
+        ? { responsibleName: b.management.responsible_name, dueDate: b.management.due_date }
+        : null,
     });
 
     totals.owed = r2(totals.owed + owed);

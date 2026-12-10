@@ -22,6 +22,7 @@ import {
   UserCircle,
   MailOpen,
   ClipboardCheck,
+  ClipboardList,
   Wallet,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -39,6 +40,8 @@ const navSections = [
       { to: "/approvals", icon: ClipboardCheck, label: "Approvals", roles: INVENTORY_APPROVER_ROLES },
       // Pending bills by staff member, bad debts, collection reports
       { to: "/debts", icon: Wallet, label: "Pending Bills", ownerOnly: true },
+      // Management takes over collecting open bills (out of the POS checkpoint)
+      { to: "/collections", icon: ClipboardList, label: "Collections", permission: "manage_collections" },
     ],
   },
   {
@@ -132,7 +135,10 @@ const Sidebar = ({ open, onClose, minimized, onToggleMinimized }) => {
   const [collapsed, setCollapsed] = useState({});
   const { user } = useAuth();
   const canSee = (item) =>
-    (!item.ownerOnly || user?.role === "owner") && (!item.roles || item.roles.includes(user?.role));
+    (!item.ownerOnly || user?.role === "owner") &&
+    (!item.roles || item.roles.includes(user?.role)) &&
+    // Owners and admins have every permission
+    (!item.permission || ["owner", "admin"].includes(user?.role) || !!user?.permissions?.includes(item.permission));
   // Everything waiting on the Approvals page, as a badge on its item
   const { total: pendingApprovals } = useApprovalCounts();
 

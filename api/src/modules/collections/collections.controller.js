@@ -1,11 +1,47 @@
 const service = require("./collections.service");
 const debts = require("./collections.debts.service");
+const management = require("./collections.management.service");
 const { buildContext, respond } = require("../../utils/common");
 
 exports.getStatus = async (req, res, next) => {
   try {
     res.set("Cache-Control", "no-store");
     respond(res, 200, await service.getStatus(buildContext(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+/* ── Management checkpoint (ERP → Collections) ── */
+
+exports.listManagement = async (req, res, next) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    respond(res, 200, await management.list(buildContext(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.suggestContact = async (req, res, next) => {
+  try {
+    respond(res, 200, await management.suggestContact(req.params.id, buildContext(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.assignCollection = async (req, res, next) => {
+  try {
+    respond(res, 200, await management.assign(req.params.id, req.body, buildContext(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.releaseCollection = async (req, res, next) => {
+  try {
+    respond(res, 200, await management.release(req.params.id, req.body, buildContext(req)));
   } catch (err) {
     next(err);
   }

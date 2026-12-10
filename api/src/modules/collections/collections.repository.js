@@ -84,7 +84,8 @@ exports.listBusinessDayBills = async (businessDate) => {
 
 /**
  * Open bills a user owns (any day), with what they owe, when they are due
- * and the latest plan / M-Pesa prompt.
+ * and the latest plan / M-Pesa prompt. Bills management has taken over
+ * (bill_collection_assignments) are left out.
  */
 exports.listOwnedOpenBills = async (userId) => {
   const { rows } = await pool.query(
@@ -116,6 +117,9 @@ exports.listOwnedOpenBills = async (userId) => {
      JOIN bill_totals bt ON bt.bill_id = b.id
      WHERE b.owner_id = $1
        AND b.status IN ('open', 'awaiting_confirmation')
+       -- Management took these over (ERP → Collections): not the user's to plan.
+       AND NOT EXISTS (SELECT 1 FROM bill_collection_assignments a
+                        WHERE a.bill_id = b.id AND a.released_at IS NULL)
      ORDER BY b.created_at`,
     [userId],
   );
@@ -425,7 +429,10 @@ exports.listOwedBills = async () => {
             u.credit_limit, u.credit_limit_revoked_at IS NOT NULL AS owner_revoked,
             (SELECT r.status FROM staff_debt_recoveries r
               WHERE r.bill_id = b.id AND r.status IN ('proposed', 'confirmed', 'deducted')
-              LIMIT 1) AS recovery_status
+              LIMIT 1) AS recovery_status,
+            (SELECT json_build_object('responsible_name', a.responsible_name, 'due_date', a.due_date::text)
+               FROM bill_collection_assignments a
+              WHERE a.bill_id = b.id AND a.released_at IS NULL) AS management
      FROM bills b
      JOIN bill_totals bt ON bt.bill_id = b.id
      LEFT JOIN profiles u ON u.id = b.owner_id

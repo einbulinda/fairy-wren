@@ -23,8 +23,13 @@
  *
  * A bill with an ownership transfer waiting (bill_owner_transfers) is
  * accounted for: it needs no plan while the new owner or an Owner decides.
+ *
+ * A bill management has taken over (ERP → Collections, migration
+ * 20261210_002) is left out altogether: no plan, not counted against the
+ * limit, never lapses against the user.
  */
 const repo = require("./collections.repository");
+const managementRepo = require("./collections.management.repository");
 const auditRepo = require("../audit/audit.repository");
 const ownerMail = require("../../utils/ownerMail");
 const { formatKsh } = require("../../utils/money");
@@ -203,10 +208,12 @@ exports.getStatus = async (context) => {
     }
   }
 
-  const [checkpointRow, ownedRows, previousRows] = await Promise.all([
+  const [checkpointRow, ownedRows, previousRows, managed] = await Promise.all([
     repo.getCheckpoint(user.id, today),
     repo.listOwnedOpenBills(user.id),
     repo.listBusinessDayBills(clock.previous_date),
+    // Shown as a note only: never let it stop the checkpoint.
+    managementRepo.countManagedForOwner(user.id).catch(() => null),
   ]);
 
   const myBills = ownedRows.map((b) => billDto(b, today, policy));
@@ -316,6 +323,9 @@ exports.getStatus = async (context) => {
       revokedReason: user.credit_limit_revoked_reason || null,
       billsOwed: owed.length,
       billsTransferring: owed.filter((b) => b.pendingTransfer).length,
+      // Bills management is collecting (not in myBills, not in outstanding).
+      billsWithManagement: managed?.n || 0,
+      owedWithManagement: r2(managed?.owed),
     },
   };
 };

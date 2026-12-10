@@ -11,6 +11,13 @@ const router = express.Router();
 router.get("/checkpoint", controller.getStatus);
 router.post("/checkpoint", controller.submit);
 
+// Management checkpoint (ERP → Collections): Owners, admins or manage_collections,
+// checked by the service.
+router.get("/management", controller.listManagement);
+router.get("/management/bills/:id/contact", controller.suggestContact);
+router.put("/management/bills/:id", controller.assignCollection);
+router.post("/management/bills/:id/release", controller.releaseCollection);
+
 // Owners (ERP → Approvals)
 router.get("/approvals", requireRole("owner"), controller.listApprovals);
 router.get("/approvals/count", requireRole("owner"), controller.countPending);

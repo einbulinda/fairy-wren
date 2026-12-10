@@ -1,5 +1,8 @@
 jest.mock("../../../config/db", () => ({ query: jest.fn(), connect: jest.fn() }));
 jest.mock("../collections.repository");
+jest.mock("../collections.management.repository", () => ({
+  countManagedForOwner: jest.fn().mockResolvedValue({ n: 0, owed: "0" }),
+}));
 jest.mock("../../audit/audit.repository", () => ({ log: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("../../../utils/ownerMail", () => ({ sendToOwners: jest.fn().mockResolvedValue({ sent: true }), erpUrl: (p) => p }));
 
@@ -90,6 +93,16 @@ describe("getStatus", () => {
     const s = await service.getStatus(waiter); // owes 1000, limit 5000
     expect(repo.autoApprovePending).toHaveBeenCalledWith("cp1");
     expect(s.state).toBe("done");
+  });
+
+  it("notes bills management is collecting, without counting them", async () => {
+    const managementRepo = require("../collections.management.repository");
+    managementRepo.countManagedForOwner.mockResolvedValueOnce({ n: 2, owed: "3500.00" });
+    const s = await service.getStatus(waiter);
+    expect(s.position).toMatchObject({ outstanding: 1000, billsOwed: 1, billsWithManagement: 2, owedWithManagement: 3500 });
+
+    managementRepo.countManagedForOwner.mockRejectedValueOnce(new Error("db"));
+    await expect(service.getStatus(waiter)).resolves.toMatchObject({ state: "due" });
   });
 });
 

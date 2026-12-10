@@ -650,6 +650,13 @@ const CheckpointScreen = ({ status, onRefresh, onContinue }) => {
                     <span className="font-normal text-purple-300"> · {pos.billsTransferring} being transferred</span>
                   )}
                 </p>
+                {pos.billsWithManagement > 0 && (
+                  <p className="text-sm text-sky-300">
+                    Management tracking {pos.billsWithManagement} more bill
+                    {pos.billsWithManagement === 1 ? "" : "s"} ({formatCurrency(pos.owedWithManagement)}): no plan
+                    needed for {pos.billsWithManagement === 1 ? "it" : "them"}.
+                  </p>
+                )}
                 <p className="text-sm text-gray-400">
                   Your limit is {formatCurrency(pos.limit)}.{" "}
                   {pos.billsOwed === 0
