@@ -119,6 +119,18 @@ export const MpesaService = {
     }
   },
 
+  // GET /mpesa/stk/saved-phone?billId= | ?batchId= → { phone, masked, source, usedAt } | { phone: null }
+  // The customer's last paid prompt number (or profile phone). Masked for users
+  // who may not see numbers: send it with { useSavedPhone: true }.
+  async stkSavedPhone(target) {
+    try {
+      const { data } = await api.get(`${BASE_PATH}/stk/saved-phone`, { params: target });
+      return data.data;
+    } catch (error) {
+      throw normalizeError(error, "Error loading the customer's number.");
+    }
+  },
+
   // POST /mpesa/stk/batches { billIds } → { id, reference, customerName, payable, bills, prompts }
   // One prompt for several bills of a customer, under a temporary FB… reference.
   async stkCreateBatch(billIds) {

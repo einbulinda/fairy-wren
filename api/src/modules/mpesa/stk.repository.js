@@ -251,3 +251,56 @@ exports.listForBatch = async (batchId, limit = 10) => {
   );
   return rows;
 };
+
+/* ======================================================
+   SAVED PHONE: the number a customer last paid a prompt from
+   ====================================================== */
+
+/** Who these bills are for: { id, customer_id, name_key } per bill. */
+exports.getBillCustomers = async (billIds) => {
+  const { rows } = await pool.query(
+    `SELECT id, customer_id, lower(btrim(customer_name)) AS name_key
+     FROM bills WHERE id = ANY($1::uuid[])`,
+    [billIds],
+  );
+  return rows;
+};
+
+/**
+ * The phone of the customer's most recent paid prompt, on a bill or a batch.
+ * With a profile, the customer's bills are those linked to it plus unlinked
+ * bills typed with its name or an alias (as for the credit score); without one,
+ * unlinked bills typed with one of `nameKeys`. Falls back to the profile's
+ * phone when no prompt was ever paid.
+ * @returns {Promise<{ phone:string, source:'stk'|'profile', used_at:Date|null }|null>}
+ */
+exports.findSavedPhone = async ({ customerId = null, nameKeys = [] }) => {
+  const { rows } = await pool.query(
+    `WITH keys AS (
+       SELECT unnest($2::text[]) AS k
+       UNION SELECT lower(btrim(name)) FROM customers WHERE id = $1
+       UNION SELECT alias_key FROM customer_aliases WHERE customer_id = $1
+     ),
+     cust_bills AS (
+       SELECT b.id FROM bills b
+       WHERE ($1::uuid IS NOT NULL AND b.customer_id = $1)
+          OR (b.customer_id IS NULL AND lower(btrim(b.customer_name)) IN (SELECT k FROM keys WHERE k <> ''))
+     ),
+     last_paid AS (
+       SELECT r.phone, COALESCE(r.paid_at, r.updated_at) AS used_at
+       FROM mpesa_stk_requests r
+       WHERE r.status = 'paid'
+         AND (r.bill_id IN (SELECT id FROM cust_bills)
+              OR r.batch_id IN (SELECT bb.batch_id FROM mpesa_stk_batch_bills bb
+                                WHERE bb.bill_id IN (SELECT id FROM cust_bills)))
+       ORDER BY COALESCE(r.paid_at, r.updated_at) DESC
+       LIMIT 1
+     )
+     SELECT phone, 'stk' AS source, used_at FROM last_paid
+     UNION ALL
+     SELECT c.phone, 'profile', NULL FROM customers c
+     WHERE c.id = $1 AND NULLIF(btrim(c.phone), '') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM last_paid)`,
+    [customerId, nameKeys],
+  );
+  return rows[0] || null;
+};

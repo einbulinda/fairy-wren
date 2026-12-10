@@ -24,6 +24,7 @@ const mpesaRepo = require("./mpesa.repository");
 const buni = require("../integrations/buni.client");
 const auditRepo = require("../audit/audit.repository");
 const logger = require("../../utils/logger");
+const creditRepo = require("../customers/customers.credit.repository");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_RE = /^[A-Za-z0-9]{10,12}$/;
@@ -201,6 +202,75 @@ exports.getConfig = async () => {
   };
 };
 
+/* ======================================================
+   SAVED PHONE
+   ====================================================== */
+
+/** The bill ids a prompt target covers, or null when the target is not valid. */
+async function targetBillIds({ billId, batchId } = {}) {
+  if (batchId) {
+    if (!UUID_RE.test(batchId)) return null;
+    const batch = await repo.getBatch(batchId);
+    return batch ? (batch.bills || []).map((b) => b.bill_id) : null;
+  }
+  return UUID_RE.test(billId || "") ? [billId] : null;
+}
+
+/**
+ * The number the target's customer last paid a prompt from (or their profile
+ * phone), in full: callers decide what the user may see.
+ * The customer is the bills' profile (linked, or the one a typed name or alias
+ * belongs to). Bills of several profiles get no suggestion; bills with no
+ * profile match other bills typed with the same name.
+ * @returns {Promise<{ phone:string, source:'stk'|'profile', usedAt:Date|null }|null>}
+ */
+async function findSavedPhone(target) {
+  const ids = await targetBillIds(target);
+  if (!ids?.length) return null;
+  const bills = await repo.getBillCustomers(ids);
+  if (!bills.length) return null;
+
+  const profiles = new Set();
+  const unresolved = new Set();
+  for (const b of bills) {
+    const id = b.customer_id || (await creditRepo.resolveName(b.name_key));
+    if (id) profiles.add(id);
+    else if (b.name_key) unresolved.add(b.name_key);
+  }
+  if (profiles.size > 1) return null;
+  const customerId = profiles.size ? [...profiles][0] : null;
+  if (!customerId && !unresolved.size) return null;
+
+  const row = await repo.findSavedPhone({ customerId, nameKeys: [...unresolved] });
+  const phone = normalizeStkPhone(row?.phone);
+  return phone ? { phone, source: row.source, usedAt: row.used_at } : null;
+}
+
+/**
+ * GET /mpesa/stk/saved-phone?billId= | ?batchId= → the number to suggest.
+ * Users who may not see full numbers get it masked; they send it with
+ * `useSavedPhone: true` instead of typing it.
+ */
+exports.getSavedPhone = async (target, context) => {
+  const saved = await findSavedPhone(target);
+  if (!saved) return { phone: null };
+  const full = canSeePhone(context);
+  return {
+    phone: full ? saved.phone : maskMsisdn(saved.phone),
+    masked: !full,
+    source: saved.source,
+    usedAt: saved.usedAt,
+  };
+};
+
+/** Swap `useSavedPhone: true` for the saved number itself. */
+async function withSavedPhone(input) {
+  if (!input?.useSavedPhone) return input;
+  const saved = await findSavedPhone(input);
+  if (!saved) throw fail("MPESA_STK_INVALID_PHONE", "no saved number for this customer; type one");
+  return { ...input, phone: saved.phone, savedPhone: true };
+}
+
 /** Configuration, phone and amount checks shared by bill and batch prompts. */
 function checkPromptInput(input) {
   const cfg = config();
@@ -240,6 +310,7 @@ async function assertNoOverlappingPrompt(billIds, exceptBatchId = null) {
  * @param {{ billId?:string, batchId?:string, phone:string, amount:number|string }} input
  */
 exports.initiate = async (input, context) => {
+  input = await withSavedPhone(input);
   if (input?.batchId) return initiateBatch(input, context);
   const { cfg, phone, amount } = checkPromptInput(input);
 
@@ -266,7 +337,7 @@ exports.initiate = async (input, context) => {
     create: (tokenHash) => repo.createRequest({ billId, userId: context.userId, phone, amount, tokenHash }),
     phone,
     amount,
-    audit: { bill_id: billId, amount },
+    audit: { bill_id: billId, amount, saved_phone: !!input.savedPhone },
   });
 };
 
@@ -299,7 +370,7 @@ async function initiateBatch(input, context) {
     create: (tokenHash) => repo.createBatchRequest({ batchId, userId: context.userId, phone, amount, tokenHash }),
     phone,
     amount,
-    audit: { batch_id: batchId, bill_ids: open.map((b) => b.bill_id), amount },
+    audit: { batch_id: batchId, bill_ids: open.map((b) => b.bill_id), amount, saved_phone: !!input.savedPhone },
   });
 }
 
@@ -529,6 +600,7 @@ exports.linkIpn = (txnId) => repo.linkIpn(txnId);
 
 exports._internal = {
   normalizeStkPhone,
+  findSavedPhone,
   newCallbackToken,
   tokenLength,
   hashToken,

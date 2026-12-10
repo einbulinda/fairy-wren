@@ -20,7 +20,10 @@ jest.mock("../stk.repository", () => ({
   findActivePromptForBills: jest.fn(),
   createBatchRequest: jest.fn(),
   listForBatch: jest.fn(),
+  getBillCustomers: jest.fn(),
+  findSavedPhone: jest.fn(),
 }));
+jest.mock("../../customers/customers.credit.repository", () => ({ resolveName: jest.fn() }));
 jest.mock("../mpesa.repository", () => ({ getPayableBill: jest.fn() }));
 jest.mock("../../integrations/buni.client", () => {
   class BuniError extends Error {
@@ -37,6 +40,7 @@ jest.mock("../../../utils/logger", () => ({ info: jest.fn(), warn: jest.fn(), er
 const repo = require("../stk.repository");
 const mpesaRepo = require("../mpesa.repository");
 const buni = require("../../integrations/buni.client");
+const creditRepo = require("../../customers/customers.credit.repository");
 const service = require("../stk.service");
 const { _internal } = service;
 
@@ -79,6 +83,9 @@ beforeEach(() => {
   repo.getRequest.mockResolvedValue(requestRow());
   repo.findActivePromptForBills.mockResolvedValue(null);
   repo.listForBatch.mockResolvedValue([]);
+  repo.getBillCustomers.mockResolvedValue([]);
+  repo.findSavedPhone.mockResolvedValue(null);
+  creditRepo.resolveName.mockResolvedValue(null);
   buni.stkPush.mockResolvedValue({ merchantRequestId: "m-1", checkoutRequestId: "ws_CO_1", statusMessage: "ok" });
 });
 
@@ -245,6 +252,73 @@ describe("initiate", () => {
     await expect(send()).resolves.toMatchObject({ id: REQ });
     expect(repo.markUnconfirmed).toHaveBeenCalledWith(REQ, expect.any(String));
     expect(repo.markRequestFailed).not.toHaveBeenCalled();
+  });
+});
+
+/* ======================================================
+   SAVED PHONE
+   ====================================================== */
+
+describe("saved phone", () => {
+  const CUST = "44444444-4444-4444-8444-444444444444";
+  const paid = { phone: "254712345678", source: "stk", used_at: new Date("2026-12-01T10:00:00Z") };
+
+  it("finds the linked profile's last paid number, in full for managers", async () => {
+    repo.getBillCustomers.mockResolvedValue([{ id: BILL, customer_id: CUST, name_key: "ein" }]);
+    repo.findSavedPhone.mockResolvedValue(paid);
+    const out = await service.getSavedPhone({ billId: BILL }, { role: "owner" });
+    expect(repo.findSavedPhone).toHaveBeenCalledWith({ customerId: CUST, nameKeys: [] });
+    expect(out).toEqual({ phone: "254712345678", masked: false, source: "stk", usedAt: paid.used_at });
+  });
+
+  it("masks it for cashiers who may not see numbers", async () => {
+    repo.getBillCustomers.mockResolvedValue([{ id: BILL, customer_id: CUST, name_key: "ein" }]);
+    repo.findSavedPhone.mockResolvedValue(paid);
+    const out = await service.getSavedPhone({ billId: BILL }, ctx);
+    expect(out).toMatchObject({ phone: "2547****678", masked: true });
+  });
+
+  it("resolves a typed name to its profile, and falls back to the name alone", async () => {
+    repo.getBillCustomers.mockResolvedValue([{ id: BILL, customer_id: null, name_key: "eins" }]);
+    creditRepo.resolveName.mockResolvedValueOnce(CUST);
+    await service.getSavedPhone({ billId: BILL }, ctx);
+    expect(repo.findSavedPhone).toHaveBeenLastCalledWith({ customerId: CUST, nameKeys: [] });
+
+    await service.getSavedPhone({ billId: BILL }, ctx);
+    expect(repo.findSavedPhone).toHaveBeenLastCalledWith({ customerId: null, nameKeys: ["eins"] });
+  });
+
+  it("suggests nothing for a batch spanning two profiles, or a bad target", async () => {
+    repo.getBatch.mockResolvedValue({ bills: [{ bill_id: BILL }, { bill_id: REQ }] });
+    repo.getBillCustomers.mockResolvedValue([
+      { id: BILL, customer_id: CUST, name_key: "ein" },
+      { id: REQ, customer_id: USER, name_key: "steve" },
+    ]);
+    const BATCH = "55555555-5555-4555-8555-555555555555";
+    expect(await service.getSavedPhone({ batchId: BATCH }, ctx)).toEqual({ phone: null });
+    expect(await service.getSavedPhone({ billId: "nope" }, ctx)).toEqual({ phone: null });
+    expect(repo.findSavedPhone).not.toHaveBeenCalled();
+  });
+
+  it("ignores a stored number that is not a valid Safaricom number", async () => {
+    repo.getBillCustomers.mockResolvedValue([{ id: BILL, customer_id: CUST, name_key: "ein" }]);
+    repo.findSavedPhone.mockResolvedValue({ phone: "0812 000", source: "profile", used_at: null });
+    expect(await service.getSavedPhone({ billId: BILL }, ctx)).toEqual({ phone: null });
+  });
+
+  it("sends to the saved number when asked, without the cashier typing it", async () => {
+    repo.getBillCustomers.mockResolvedValue([{ id: BILL, customer_id: CUST, name_key: "ein" }]);
+    repo.findSavedPhone.mockResolvedValue(paid);
+    await service.initiate({ billId: BILL, useSavedPhone: true, phone: "2547****678", amount: 1500 }, ctx);
+    expect(buni.stkPush.mock.calls[0][0].phone).toBe("254712345678");
+    expect(repo.createRequest).toHaveBeenCalledWith(expect.objectContaining({ phone: "254712345678" }));
+  });
+
+  it("refuses useSavedPhone when the customer has no saved number", async () => {
+    await expect(service.initiate({ billId: BILL, useSavedPhone: true, amount: 1500 }, ctx)).rejects.toThrow(
+      "MPESA_STK_INVALID_PHONE",
+    );
+    expect(buni.stkPush).not.toHaveBeenCalled();
   });
 });
 

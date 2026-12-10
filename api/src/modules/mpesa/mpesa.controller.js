@@ -108,6 +108,15 @@ exports.initiateStk = async (req, res, next) => {
   }
 };
 
+exports.getStkSavedPhone = async (req, res, next) => {
+  try {
+    const { billId, batchId } = req.query;
+    respond(res, 200, await stkService.getSavedPhone({ billId, batchId }, buildContext(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.getStkRequest = async (req, res, next) => {
   try {
     respond(res, 200, await stkService.getRequest(req.params.id, buildContext(req)));

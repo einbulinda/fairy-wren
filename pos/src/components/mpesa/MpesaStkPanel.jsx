@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Loader2,
   RotateCcw,
+  Pencil,
 } from "lucide-react";
 import { MpesaService, mpesaErrorMessage } from "@/services/mpesa.service";
 import { useAppStore } from "@/store/app.store";
@@ -28,6 +29,13 @@ function loadStkConfig() {
 }
 
 const fmt = (n) => `${formatCurrency(Number(n))}`;
+/** 2547XXXXXXXX (or its masked form) as the cashier would say it: 07XX XXX XXX. */
+const localPhone = (p) => {
+  const s = String(p || "").replace(/^254/, "0");
+  return /^\d{10}$/.test(s)
+    ? `${s.slice(0, 4)} ${s.slice(4, 7)} ${s.slice(7)}`
+    : s;
+};
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /**
@@ -48,11 +56,21 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
  * @param {boolean} props.disabled
  * @param {(prompt: object) => void} props.onPaid
  */
-const MpesaStkPanel = ({ billId, batchId, amountToCover, disabled, onPaid }) => {
+const MpesaStkPanel = ({
+  billId,
+  batchId,
+  amountToCover,
+  disabled,
+  onPaid,
+}) => {
   const target = batchId ? { batchId } : billId ? { billId } : null;
   const targetKey = batchId || billId;
   const [config, setConfig] = useState(null);
   const [phone, setPhone] = useState("");
+  // The customer's last paid prompt number; used until the cashier changes it.
+  const [saved, setSaved] = useState(null);
+  const [useSaved, setUseSaved] = useState(false);
+  const phoneInput = useRef(null);
   const [amount, setAmount] = useState("");
   const [prompt, setPrompt] = useState(null);
   const [sending, setSending] = useState(false);
@@ -81,6 +99,24 @@ const MpesaStkPanel = ({ billId, batchId, amountToCover, disabled, onPaid }) => 
         if (alive && latest?.active) setPrompt(latest);
       })
       .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [config?.enabled, targetKey, batchId, billId]);
+
+  // Default phone: the number this customer last paid a prompt from.
+  useEffect(() => {
+    setSaved(null);
+    setUseSaved(false);
+    if (!config?.enabled || !targetKey) return undefined;
+    let alive = true;
+    MpesaService.stkSavedPhone(batchId ? { batchId } : { billId })
+      .then((s) => {
+        if (!alive || !s?.phone) return;
+        setSaved(s);
+        setUseSaved(true);
+      })
+      .catch(() => {}); // no suggestion: the cashier types the number
     return () => {
       alive = false;
     };
@@ -155,13 +191,20 @@ const MpesaStkPanel = ({ billId, batchId, amountToCover, disabled, onPaid }) => 
           ),
         )
       : 0;
+  const sendingSaved = useSaved && !!saved;
   const canSend =
-    !!normalized &&
+    (sendingSaved || !!normalized) &&
     amountOk &&
     !sending &&
     !disabled &&
     !prompt?.active &&
     cooldownLeft === 0;
+
+  const changePhone = () => {
+    setUseSaved(false);
+    setPhone(saved && !saved.masked ? localPhone(saved.phone) : "");
+    setTimeout(() => phoneInput.current?.focus(), 0);
+  };
 
   const send = async () => {
     if (!canSend) return;
@@ -171,7 +214,11 @@ const MpesaStkPanel = ({ billId, batchId, amountToCover, disabled, onPaid }) => 
       setPrompt(
         await MpesaService.stkSend({
           ...target,
-          phone: normalized,
+          ...(sendingSaved
+            ? saved.masked
+              ? { useSavedPhone: true }
+              : { phone: saved.phone }
+            : { phone: normalized }),
           amount: amountNum,
         }),
       );
@@ -283,21 +330,45 @@ const MpesaStkPanel = ({ billId, batchId, amountToCover, disabled, onPaid }) => 
       {showForm && (
         <>
           <div className="flex gap-2">
-            <input
-              type="tel"
-              inputMode="tel"
-              autoComplete="off"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && send()}
-              placeholder="Customer phone 07XX XXX XXX"
-              disabled={disabled || sending}
-              className={`flex-1 min-w-0 px-3 py-2.5 rounded-lg bg-gray-800/60 border-2 text-white placeholder-gray-500 focus:outline-none transition-all font-mono disabled:opacity-50 ${
-                phone && !normalized
-                  ? "border-red-500/60"
-                  : "border-green-500/30 focus:border-green-500"
-              }`}
-            />
+            {sendingSaved ? (
+              <div className="flex-1 min-w-0 flex items-center gap-2 pl-3 pr-1.5 py-1.5 rounded-lg bg-gray-800/60 border-2 border-green-500/30">
+                <div className="flex-1 min-w-0">
+                  <p className="font-mono text-white truncate">
+                    {localPhone(saved.phone)}
+                  </p>
+                  <p className="text-[10px] text-gray-400 leading-tight">
+                    {saved.source === "stk"
+                      ? "Paid from this number before"
+                      : "Number on the customer's profile"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={changePhone}
+                  disabled={disabled || sending}
+                  className="shrink-0 flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-green-300 hover:bg-green-500/10 disabled:opacity-50"
+                >
+                  <Pencil size={12} /> Change
+                </button>
+              </div>
+            ) : (
+              <input
+                ref={phoneInput}
+                type="tel"
+                inputMode="tel"
+                autoComplete="off"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && send()}
+                placeholder="Customer phone 07XX XXX XXX"
+                disabled={disabled || sending}
+                className={`flex-1 min-w-0 px-3 py-2.5 rounded-lg bg-gray-800/60 border-2 text-white placeholder-gray-500 focus:outline-none transition-all font-mono disabled:opacity-50 ${
+                  phone && !normalized
+                    ? "border-red-500/60"
+                    : "border-green-500/30 focus:border-green-500"
+                }`}
+              />
+            )}
             <div className="relative w-28 shrink-0">
               <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500 text-xs">
                 KSh
@@ -320,6 +391,16 @@ const MpesaStkPanel = ({ billId, batchId, amountToCover, disabled, onPaid }) => 
               />
             </div>
           </div>
+          {saved && !useSaved && (
+            <button
+              type="button"
+              onClick={() => setUseSaved(true)}
+              disabled={disabled || sending}
+              className="text-xs text-green-300 hover:text-green-200 disabled:opacity-50"
+            >
+              Use the saved number {localPhone(saved.phone)}
+            </button>
+          )}
           {amount && !amountOk && (
             <p className="text-xs text-red-300">
               Whole shillings, up to{" "}
