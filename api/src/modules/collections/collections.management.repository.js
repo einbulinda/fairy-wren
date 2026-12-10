@@ -30,10 +30,18 @@ const BILL_SQL = `
                                    'status', p.status, 'at', p.created_at)
             FROM collection_plans p WHERE p.bill_id = b.id
            ORDER BY p.created_at DESC LIMIT 1) AS last_plan,
-         ${ASSIGNMENT_JSON} AS assignment
+         ${ASSIGNMENT_JSON} AS assignment,
+         prof.id AS profile_id, prof.name AS profile_name
   FROM bills b
   JOIN bill_totals bt   ON bt.bill_id = b.id
-  LEFT JOIN profiles u  ON u.id = b.owner_id`;
+  LEFT JOIN profiles u  ON u.id = b.owner_id
+  -- The customer profile: linked, or the one profile the typed name or alias belongs to.
+  LEFT JOIN customers prof ON prof.id = COALESCE(b.customer_id, (
+    SELECT min(n.customer_id::text)::uuid FROM (
+      SELECT c.id AS customer_id FROM customers c WHERE lower(btrim(c.name)) = lower(btrim(b.customer_name))
+      UNION
+      SELECT a.customer_id FROM customer_aliases a WHERE a.alias_key = lower(btrim(b.customer_name))
+    ) n HAVING count(*) = 1))`;
 
 /** Every bill still owed (open or awaiting confirmation, at least KSh 1). */
 exports.listOwedBills = async () => {
@@ -81,6 +89,45 @@ exports.saveAssignment = async (a) => {
     [a.billId, a.responsibleProfileId, a.responsibleName, a.customerContact, a.remarks, a.dueDate, a.by],
   );
   return rows[0];
+};
+
+/** Save the same details on several bills at once (all or nothing). */
+exports.saveAssignments = async (list) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const out = [];
+    for (const a of list) {
+      const { rows } = await client.query(
+        `INSERT INTO bill_collection_assignments
+           (bill_id, responsible_profile_id, responsible_name, customer_contact, remarks, due_date, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (bill_id) WHERE released_at IS NULL DO UPDATE SET
+           responsible_profile_id = EXCLUDED.responsible_profile_id,
+           responsible_name = EXCLUDED.responsible_name,
+           customer_contact = EXCLUDED.customer_contact,
+           remarks = EXCLUDED.remarks,
+           due_date = EXCLUDED.due_date,
+           updated_by = EXCLUDED.created_by,
+           updated_at = now()
+         RETURNING id, bill_id, (xmax = 0) AS created`,
+        [a.billId, a.responsibleProfileId, a.responsibleName, a.customerContact, a.remarks, a.dueDate, a.by],
+      );
+      out.push(rows[0]);
+    }
+    await client.query("COMMIT");
+    return out;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+exports.getBills = async (billIds) => {
+  const { rows } = await pool.query(`${BILL_SQL} WHERE b.id = ANY($1::uuid[]) ORDER BY b.created_at`, [billIds]);
+  return rows;
 };
 
 /** Hand the bill back to its owner's checkpoint. Returns the released id or null. */

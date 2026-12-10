@@ -22,6 +22,7 @@ const { billState, policyOf, addDays, daysBetween } = collections._internal;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DUE_DAYS = 365;
+const MAX_GROUP_BILLS = 50;
 const OPEN = ["open", "awaiting_confirmation"];
 
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
@@ -80,9 +81,21 @@ function billDto(b, today, policy) {
       ? { id: b.owner_id, name: b.owner_name, role: b.owner_role, active: b.owner_active !== false }
       : null,
     staffDue: staff ? { dueDate: staff.due, state: staff.state } : null,
+    customer: customerOf(b),
     lastPlan: b.last_plan,
     assignment: assignmentDto(b.assignment, today),
   };
+}
+
+/**
+ * Who the bill is for, to group a customer's bills: their profile (linked, or
+ * the one a typed name or alias belongs to), else the typed name.
+ */
+function customerOf(b) {
+  const name = String(b.customer_name || "").trim();
+  if (b.profile_id) return { key: `p:${b.profile_id}`, profileId: b.profile_id, name: b.profile_name || name };
+  if (name) return { key: `n:${name.toLowerCase()}`, profileId: null, name };
+  return { key: `b:${b.id}`, profileId: null, name: "" };
 }
 
 async function clockAndPolicy() {
@@ -130,30 +143,29 @@ exports.suggestContact = async (billId, context) => {
   return saved ? { contact: localPhone(saved.phone), source: saved.source } : { contact: null };
 };
 
-/** The bill, checked: exists, still owed, and not the user's own (unless Owner). */
-async function payableBill(billId, context) {
-  if (!UUID_RE.test(billId || "")) throw fail("BILL_NOT_FOUND");
-  const bill = await repo.getBill(billId);
-  if (!bill) throw fail("BILL_NOT_FOUND");
+/** Refuse a bill that is not the user's to take over, or no longer owed. */
+function checkOwned(bill, context) {
   if (bill.owner_id === context.userId && context.role !== "owner") {
-    throw fail("COLLECTION_OWN_BILL");
+    throw fail("COLLECTION_OWN_BILL", `${bill.invoice_number} is your own bill`);
   }
-  return bill;
 }
-
-/**
- * PUT /collections/management/bills/:id
- * { responsibleProfileId? | responsibleName?, customerContact?, remarks, dueDate }
- * Records (or updates) management's collection details for the bill.
- */
-exports.assign = async (billId, body = {}, context) => {
-  if (!canManage(context)) throw fail("FORBIDDEN");
-  const bill = await payableBill(billId, context);
+function checkOwed(bill) {
   if (!OPEN.includes(bill.status) || Number(bill.payable_amount) < 1) {
     throw fail("COLLECTION_BILL_NOT_OWED", `${bill.invoice_number} is ${bill.status === "completed" ? "paid" : bill.status}`);
   }
-  const { today, policy } = await clockAndPolicy();
+}
 
+/** The bill, checked: exists and is not the user's own (unless Owner). */
+async function ownBillChecked(billId, context) {
+  if (!UUID_RE.test(billId || "")) throw fail("BILL_NOT_FOUND");
+  const bill = await repo.getBill(billId);
+  if (!bill) throw fail("BILL_NOT_FOUND");
+  checkOwned(bill, context);
+  return bill;
+}
+
+/** The details management gives, checked. */
+async function checkDetails(body, today) {
   let responsibleProfileId = null;
   let responsibleName = text(body.responsibleName, 120);
   if (body.responsibleProfileId) {
@@ -177,29 +189,26 @@ exports.assign = async (billId, body = {}, context) => {
   if (dueDate < today || dueDate > maxDue) {
     throw fail("COLLECTION_DATE_OUT_OF_RANGE", `Between ${today} and ${maxDue}`);
   }
+  return { responsibleProfileId, responsibleName, customerContact, remarks, dueDate };
+}
 
-  const saved = await repo.saveAssignment({
-    billId: bill.id,
-    responsibleProfileId,
-    responsibleName,
-    customerContact,
-    remarks,
-    dueDate,
-    by: context.userId,
-  });
-
-  // A Safaricom number for a customer with a profile but no phone: keep it.
-  let contactSaved = false;
-  const phone = stk._internal.normalizeStkPhone(customerContact);
-  if (phone && bill.customer_id) {
-    contactSaved = await repo.fillCustomerPhone(bill.customer_id, localPhone(phone).replace(/\s/g, "")).catch(() => false);
+/** A Safaricom contact for customers with a profile but no phone: keep it. */
+async function keepContact(details, bills) {
+  const phone = stk._internal.normalizeStkPhone(details.customerContact);
+  if (!phone) return new Set();
+  const saved = new Set();
+  for (const id of new Set(bills.map((b) => b.customer_id).filter(Boolean))) {
+    if (await repo.fillCustomerPhone(id, localPhone(phone).replace(/\s/g, "")).catch(() => false)) saved.add(id);
   }
+  return saved;
+}
 
-  await auditRepo
+const auditSaved = (row, bill, details, context, extra = {}) =>
+  auditRepo
     .log({
       entity: "bill_collection_assignments",
-      entity_id: saved.id,
-      action: saved.created ? "COLLECTION_ASSIGNED" : "COLLECTION_ASSIGNMENT_UPDATED",
+      entity_id: row.id,
+      action: row.created ? "COLLECTION_ASSIGNED" : "COLLECTION_ASSIGNMENT_UPDATED",
       performed_by: context.userId,
       correlation_id: context.correlationId,
       metadata: {
@@ -207,15 +216,65 @@ exports.assign = async (billId, body = {}, context) => {
         invoice_number: bill.invoice_number,
         owner_id: bill.owner_id,
         outstanding: r2(bill.payable_amount),
-        responsible_profile_id: responsibleProfileId,
-        responsible_name: responsibleName,
-        due_date: dueDate,
-        contact_saved_to_customer: contactSaved,
+        responsible_profile_id: details.responsibleProfileId,
+        responsible_name: details.responsibleName,
+        due_date: details.dueDate,
+        ...extra,
       },
     })
     .catch(() => {});
 
+/**
+ * PUT /collections/management/bills/:id
+ * { responsibleProfileId? | responsibleName?, customerContact?, remarks, dueDate }
+ * Records (or updates) management's collection details for the bill.
+ */
+exports.assign = async (billId, body = {}, context) => {
+  if (!canManage(context)) throw fail("FORBIDDEN");
+  const bill = await ownBillChecked(billId, context);
+  checkOwed(bill);
+  const { today, policy } = await clockAndPolicy();
+  const details = await checkDetails(body, today);
+
+  const saved = await repo.saveAssignment({ billId: bill.id, ...details, by: context.userId });
+  const kept = await keepContact(details, [bill]);
+  await auditSaved(saved, bill, details, context, { contact_saved_to_customer: kept.size > 0 });
+
   return billDto(await repo.getBill(bill.id), today, policy);
+};
+
+/**
+ * PUT /collections/management/bills
+ * { billIds: [...], ...details } — one set of details for several bills of a
+ * customer (all saved, or none). Returns the bills.
+ */
+exports.assignMany = async (body = {}, context) => {
+  if (!canManage(context)) throw fail("FORBIDDEN");
+  const ids = [...new Set((Array.isArray(body.billIds) ? body.billIds : []).filter((id) => UUID_RE.test(id || "")))];
+  if (!ids.length) throw fail("BILL_NOT_FOUND");
+  if (ids.length > MAX_GROUP_BILLS) throw fail("COLLECTION_TOO_MANY_BILLS", `At most ${MAX_GROUP_BILLS} bills at once`);
+
+  const bills = await repo.getBills(ids);
+  if (bills.length !== ids.length) throw fail("BILL_NOT_FOUND", "One of the bills no longer exists");
+  for (const b of bills) {
+    checkOwned(b, context);
+    checkOwed(b);
+  }
+  const { today, policy } = await clockAndPolicy();
+  const details = await checkDetails(body, today);
+
+  const rows = await repo.saveAssignments(bills.map((b) => ({ billId: b.id, ...details, by: context.userId })));
+  const kept = await keepContact(details, bills);
+  const byBill = new Map(bills.map((b) => [b.id, b]));
+  for (const row of rows) {
+    const bill = byBill.get(row.bill_id);
+    await auditSaved(row, bill, details, context, {
+      group_size: bills.length,
+      contact_saved_to_customer: kept.has(bill.customer_id),
+    });
+  }
+
+  return (await repo.getBills(ids)).map((b) => billDto(b, today, policy));
 };
 
 /**
@@ -224,7 +283,7 @@ exports.assign = async (billId, body = {}, context) => {
  */
 exports.release = async (billId, body = {}, context) => {
   if (!canManage(context)) throw fail("FORBIDDEN");
-  const bill = await payableBill(billId, context);
+  const bill = await ownBillChecked(billId, context);
   const id = await repo.releaseAssignment({ billId: bill.id, by: context.userId, note: text(body.note, 500) || null });
   if (!id) throw fail("COLLECTION_ASSIGNMENT_NOT_FOUND");
 
@@ -243,4 +302,4 @@ exports.release = async (billId, body = {}, context) => {
   return billDto(await repo.getBill(bill.id), today, policy);
 };
 
-exports._internal = { canManage, localPhone };
+exports._internal = { canManage, localPhone, customerOf };

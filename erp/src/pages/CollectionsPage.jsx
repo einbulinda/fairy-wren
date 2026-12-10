@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, ClipboardList, Loader2, Pencil, Phone, Search, Undo2, UserCheck, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ClipboardList, Loader2, Pencil, Phone, Search, Undo2, UserCheck, Users, X } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import {
   canManageCollections,
@@ -96,8 +96,26 @@ const StaffCell = ({ owner }) =>
 
 const OTHER = "__other__";
 
-const DetailsForm = ({ bill, staff, today, maxDueDate, onClose }) => {
-  const a = bill.assignment;
+/** The details every bill shares, or null when they differ (or some have none). */
+const sharedAssignment = (bills) => {
+  const first = bills[0].assignment;
+  if (!first) return null;
+  const same = (x) =>
+    x &&
+    x.responsible.name === first.responsible.name &&
+    (x.customerContact || "") === (first.customerContact || "") &&
+    x.remarks === first.remarks &&
+    x.dueDate === first.dueDate;
+  return bills.every((b) => same(b.assignment)) ? first : null;
+};
+
+const DetailsForm = ({ bills, staff, today, maxDueDate, onClose }) => {
+  const single = bills.length === 1;
+  const bill = bills[0];
+  const a = sharedAssignment(bills);
+  const replacing = !single && !a && bills.some((b) => b.assignment);
+  const total = bills.reduce((s, b) => s + b.outstanding, 0);
+  const owners = [...new Set(bills.map((b) => (b.owner ? titleCase(b.owner.name) : "none")))];
   const [who, setWho] = useState(a ? a.responsible.profileId || OTHER : "");
   const [otherName, setOtherName] = useState(a && !a.responsible.profileId ? a.responsible.name : "");
   const [typedContact, setTypedContact] = useState(a?.customerContact ?? null); // null: not typed yet
@@ -120,7 +138,7 @@ const DetailsForm = ({ bill, staff, today, maxDueDate, onClose }) => {
     if (!canSave) return;
     save.mutate(
       {
-        billId: bill.id,
+        ...(single ? { billId: bill.id } : { billIds: bills.map((b) => b.id) }),
         ...(who === OTHER ? { responsibleName: otherName.trim() } : { responsibleProfileId: who }),
         customerContact: contact.trim(),
         remarks: remarks.trim(),
@@ -139,14 +157,31 @@ const DetailsForm = ({ bill, staff, today, maxDueDate, onClose }) => {
       >
         <div className="flex items-start gap-3 p-4 border-b border-surface-700">
           <div className="flex-1 min-w-0">
-            <h2 className="font-semibold text-white">{a ? "Edit collection details" : "Collection details"}</h2>
-            <p className="text-xs text-surface-400 mt-0.5">
-              {titleCase(bill.customerName) || "No name"} · <span className="font-mono">{bill.invoiceNumber}</span> ·{" "}
-              <span className="text-amber-300 font-semibold">{fmt(bill.outstanding)}</span> owed
-            </p>
-            <p className="text-[11px] text-surface-500 mt-0.5">
-              Staff: {bill.owner ? titleCase(bill.owner.name) : "none"} · opened {fmtDay(bill.businessDate)} ({bill.ageDays} days)
-            </p>
+            <h2 className="font-semibold text-white">
+              {a ? "Edit collection details" : "Collection details"}
+              {!single && <span className="font-normal text-surface-400"> · {bills.length} bills</span>}
+            </h2>
+            {single ? (
+              <>
+                <p className="text-xs text-surface-400 mt-0.5">
+                  {titleCase(bill.customerName) || "No name"} · <span className="font-mono">{bill.invoiceNumber}</span> ·{" "}
+                  <span className="text-amber-300 font-semibold">{fmt(bill.outstanding)}</span> owed
+                </p>
+                <p className="text-[11px] text-surface-500 mt-0.5">
+                  Staff: {owners[0]} · opened {fmtDay(bill.businessDate)} ({bill.ageDays} days)
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-surface-400 mt-0.5">
+                  {titleCase(bill.customer.name) || "No name"} ·{" "}
+                  <span className="text-amber-300 font-semibold">{fmt(total)}</span> owed · staff: {owners.join(", ")}
+                </p>
+                <p className="text-[11px] text-surface-500 mt-1 font-mono leading-relaxed">
+                  {bills.map((b) => `${b.invoiceNumber} ${fmt(b.outstanding)}`).join(" · ")}
+                </p>
+              </>
+            )}
           </div>
           <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-surface-400 hover:bg-surface-800" aria-label="Close">
             <X size={18} />
@@ -244,11 +279,19 @@ const DetailsForm = ({ bill, staff, today, maxDueDate, onClose }) => {
             )}
           </div>
 
-          {!a && bill.owner?.role !== "owner" && (
+          {!single && (
+            <p className={`text-[11px] flex gap-1.5 ${replacing ? "text-amber-300" : "text-surface-400"}`}>
+              <ClipboardList size={13} className="shrink-0 mt-px" />
+              {replacing
+                ? `The same details go on all ${bills.length} bills, replacing the bill-wise details some of them have.`
+                : `The same details go on all ${bills.length} bills. To give a bill its own, use its own button.`}
+            </p>
+          )}
+          {!a && bills.some((b) => b.owner?.role !== "owner") && (
             <p className="text-[11px] text-surface-500 flex gap-1.5">
               <UserCheck size={13} className="shrink-0 mt-px" />
-              Once saved, {bill.owner ? titleCase(bill.owner.name) : "the staff member"} no longer plans this bill at the POS
-              checkpoint, and it no longer counts against their limit.
+              Once saved, {single ? owners[0] : "the staff"} no longer plan{single ? "s" : ""} {single ? "this bill" : "these bills"}{" "}
+              at the POS checkpoint, and {single ? "it no longer counts" : "they no longer count"} against their limit.
             </p>
           )}
         </div>
@@ -355,6 +398,74 @@ const StaffDueCell = ({ bill }) =>
     <span className="text-[11px] text-surface-500">Owner's bill</span>
   );
 
+/* ── Bills and customer groups ───────────────────────────────────────── */
+
+const BillRow = ({ b, own, onEdit, nested }) => (
+  <tr className={`border-t border-surface-700/50 align-top ${nested ? "bg-surface-900/30" : ""}`}>
+    <td className={`py-2.5 pr-4 ${nested ? "pl-10" : "pl-4"}`}>
+      <p className="text-white">{titleCase(b.customerName) || "—"}</p>
+      <p className="font-mono text-[11px] text-surface-500">{b.invoiceNumber}</p>
+    </td>
+    <td className="px-4 py-2.5">
+      <StaffCell owner={b.owner} />
+    </td>
+    <td className="px-4 py-2.5 whitespace-nowrap text-surface-300">
+      {fmtDay(b.businessDate)}
+      <p className="text-[11px] text-surface-500">{b.ageDays} days ago</p>
+    </td>
+    <td className="px-4 py-2.5">{b.assignment ? <AssignmentCell a={b.assignment} /> : <StaffDueCell bill={b} />}</td>
+    <td className="px-4 py-2.5 text-right whitespace-nowrap">
+      <p className="font-semibold text-amber-300">{fmt(b.outstanding)}</p>
+      {b.pending > 0 && <p className="text-[11px] text-surface-500">{fmt(b.pending)} waiting</p>}
+    </td>
+    <td className="px-4 py-2.5 text-right">
+      <Actions bill={b} ownBill={own} onEdit={onEdit} />
+    </td>
+  </tr>
+);
+
+const BillCard = ({ b, own, onEdit, nested }) => (
+  <div className={nested ? "border-t border-surface-700/60 pt-3 space-y-2" : "border border-surface-700 rounded-xl bg-surface-800/40 p-4 space-y-3"}>
+    <div className="flex items-start gap-3">
+      <div className="flex-1 min-w-0">
+        <p className="text-white font-medium truncate">{titleCase(b.customerName) || "—"}</p>
+        <p className="text-[11px] text-surface-500">
+          <span className="font-mono">{b.invoiceNumber}</span> · {fmtDay(b.businessDate)} ({b.ageDays} days)
+        </p>
+        <p className="text-[11px] text-surface-400 mt-0.5">
+          Staff: {b.owner ? titleCase(b.owner.name) : "none"}
+          {b.owner && !b.owner.active && <span className="text-red-300"> (left)</span>}
+        </p>
+      </div>
+      <p className="font-semibold text-amber-300 whitespace-nowrap">{fmt(b.outstanding)}</p>
+    </div>
+    {b.assignment ? <AssignmentCell a={b.assignment} /> : <StaffDueCell bill={b} />}
+    <div className="flex justify-end">
+      <Actions bill={b} ownBill={own} onEdit={onEdit} />
+    </div>
+  </div>
+);
+
+/** What a group header says about its bills. */
+const groupSummary = (g, tab) => {
+  const staff = [...new Set(g.bills.map((b) => (b.owner ? titleCase(b.owner.name) : "no owner")))];
+  const when =
+    tab === "needs"
+      ? `oldest ${Math.max(...g.bills.map((b) => b.ageDays))} days`
+      : `next due ${fmtDay(g.bills.map((b) => b.assignment.dueDate).sort()[0])}`;
+  return `${staff.length > 2 ? `${staff.length} staff` : staff.join(", ")} · ${when}`;
+};
+
+const GroupButton = ({ eligible, onClick }) =>
+  eligible.length > 0 && (
+    <button
+      onClick={onClick}
+      className="px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-xs font-semibold text-white whitespace-nowrap flex items-center gap-1.5"
+    >
+      <Users size={13} /> Details for all {eligible.length}
+    </button>
+  );
+
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
 const CollectionsPage = () => {
@@ -363,7 +474,8 @@ const CollectionsPage = () => {
   const { data, isLoading, isError } = useManagementBills();
   const [tab, setTab] = useState("needs");
   const [q, setQ] = useState("");
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(null); // bill ids the form is for
+  const [openGroups, setOpenGroups] = useState(() => new Set());
 
   const list = useMemo(() => {
     if (!data) return [];
@@ -373,7 +485,7 @@ const CollectionsPage = () => {
     );
     const hits = term
       ? rows.filter((b) =>
-          [b.customerName, b.invoiceNumber, b.owner?.name, b.assignment?.responsible.name, b.assignment?.customerContact]
+          [b.customerName, b.customer.name, b.invoiceNumber, b.owner?.name, b.assignment?.responsible.name, b.assignment?.customerContact]
             .filter(Boolean)
             .some((s) => s.toLowerCase().includes(term)),
         )
@@ -384,6 +496,16 @@ const CollectionsPage = () => {
     );
   }, [data, tab, q]);
 
+  // A customer's bills together (profile, alias or typed name), in list order.
+  const groups = useMemo(() => {
+    const byKey = new Map();
+    for (const b of list) {
+      if (!byKey.has(b.customer.key)) byKey.set(b.customer.key, { key: b.customer.key, name: b.customer.name, bills: [] });
+      byKey.get(b.customer.key).bills.push(b);
+    }
+    return [...byKey.values()];
+  }, [list]);
+
   if (!allowed) {
     return (
       <div className="p-6 text-center text-surface-400 text-sm">
@@ -393,7 +515,23 @@ const CollectionsPage = () => {
   }
 
   const isOwn = (b) => b.owner?.id === user?.id && user?.role !== "owner";
-  const editingBill = editing && data?.bills.find((b) => b.id === editing);
+  const editingBills = (editing || []).map((id) => data?.bills.find((b) => b.id === id)).filter(Boolean);
+  const toggleGroup = (key) =>
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const groupView = (g) => {
+    const eligible = g.bills.filter((b) => !isOwn(b));
+    return {
+      eligible,
+      open: openGroups.has(g.key) || !!q.trim(),
+      total: g.bills.reduce((s, b) => s + b.outstanding, 0),
+      editAll: () => setEditing(eligible.map((b) => b.id)),
+    };
+  };
 
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-7xl mx-auto">
@@ -468,6 +606,11 @@ const CollectionsPage = () => {
             </div>
           ) : (
             <>
+              <p className="text-[11px] text-surface-500 -mb-2">
+                A customer's bills are grouped: give them one set of details with "Details for all", or open the group to
+                give each bill its own.
+              </p>
+
               {/* Desktop */}
               <div className="hidden md:block border border-surface-700 rounded-xl overflow-x-auto bg-surface-800/30">
                 <table className="w-full text-sm">
@@ -482,65 +625,95 @@ const CollectionsPage = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {list.map((b) => (
-                      <tr key={b.id} className="border-t border-surface-700/50 align-top">
-                        <td className="px-4 py-2.5">
-                          <p className="text-white">{titleCase(b.customerName) || "—"}</p>
-                          <p className="font-mono text-[11px] text-surface-500">{b.invoiceNumber}</p>
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <StaffCell owner={b.owner} />
-                        </td>
-                        <td className="px-4 py-2.5 whitespace-nowrap text-surface-300">
-                          {fmtDay(b.businessDate)}
-                          <p className="text-[11px] text-surface-500">{b.ageDays} days ago</p>
-                        </td>
-                        <td className="px-4 py-2.5">{b.assignment ? <AssignmentCell a={b.assignment} /> : <StaffDueCell bill={b} />}</td>
-                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                          <p className="font-semibold text-amber-300">{fmt(b.outstanding)}</p>
-                          {b.pending > 0 && <p className="text-[11px] text-surface-500">{fmt(b.pending)} waiting</p>}
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <Actions bill={b} ownBill={isOwn(b)} onEdit={() => setEditing(b.id)} />
-                        </td>
-                      </tr>
-                    ))}
+                    {groups.map((g) => {
+                      if (g.bills.length === 1) {
+                        const b = g.bills[0];
+                        return <BillRow key={b.id} b={b} own={isOwn(b)} onEdit={() => setEditing([b.id])} />;
+                      }
+                      const v = groupView(g);
+                      return [
+                        <tr key={g.key} className="border-t border-surface-700 bg-surface-800/60">
+                          <td colSpan={4} className="px-4 py-2.5">
+                            <button onClick={() => toggleGroup(g.key)} className="flex items-center gap-2 text-left w-full">
+                              <ChevronDown
+                                size={16}
+                                className={`text-surface-400 shrink-0 transition-transform ${v.open ? "" : "-rotate-90"}`}
+                              />
+                              <span className="min-w-0">
+                                <span className="text-white font-medium">{titleCase(g.name) || "No name"}</span>
+                                <span className="ml-2 px-2 py-0.5 rounded-full text-[11px] bg-surface-700 text-surface-300">
+                                  {g.bills.length} bills
+                                </span>
+                                <span className="block text-[11px] text-surface-500 mt-0.5">{groupSummary(g, tab)}</span>
+                              </span>
+                            </button>
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-semibold text-amber-300 whitespace-nowrap">{fmt(v.total)}</td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex justify-end">
+                              <GroupButton eligible={v.eligible} onClick={v.editAll} />
+                            </div>
+                          </td>
+                        </tr>,
+                        ...(v.open
+                          ? g.bills.map((b) => (
+                              <BillRow key={b.id} b={b} own={isOwn(b)} onEdit={() => setEditing([b.id])} nested />
+                            ))
+                          : []),
+                      ];
+                    })}
                   </tbody>
                 </table>
               </div>
 
               {/* Phones and tablets */}
               <div className="md:hidden space-y-3">
-                {list.map((b) => (
-                  <div key={b.id} className="border border-surface-700 rounded-xl bg-surface-800/40 p-4 space-y-3">
-                    <div className="flex items-start gap-3">
-                      <div className="flex-1 min-w-0">
-                        <p className="text-white font-medium truncate">{titleCase(b.customerName) || "—"}</p>
-                        <p className="text-[11px] text-surface-500">
-                          <span className="font-mono">{b.invoiceNumber}</span> · {fmtDay(b.businessDate)} ({b.ageDays} days)
-                        </p>
-                        <p className="text-[11px] text-surface-400 mt-0.5">
-                          Staff: {b.owner ? titleCase(b.owner.name) : "none"}
-                          {b.owner && !b.owner.active && <span className="text-red-300"> (left)</span>}
-                        </p>
+                {groups.map((g) => {
+                  if (g.bills.length === 1) {
+                    const b = g.bills[0];
+                    return <BillCard key={b.id} b={b} own={isOwn(b)} onEdit={() => setEditing([b.id])} />;
+                  }
+                  const v = groupView(g);
+                  return (
+                    <div key={g.key} className="border border-surface-700 rounded-xl bg-surface-800/40 p-4 space-y-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-white font-medium truncate">
+                            {titleCase(g.name) || "No name"}
+                            <span className="ml-2 px-2 py-0.5 rounded-full text-[11px] font-normal bg-surface-700 text-surface-300">
+                              {g.bills.length} bills
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-surface-500 mt-0.5">{groupSummary(g, tab)}</p>
+                        </div>
+                        <p className="font-semibold text-amber-300 whitespace-nowrap">{fmt(v.total)}</p>
                       </div>
-                      <p className="font-semibold text-amber-300 whitespace-nowrap">{fmt(b.outstanding)}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          onClick={() => toggleGroup(g.key)}
+                          className="text-xs text-surface-300 flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-700"
+                        >
+                          <ChevronDown size={14} className={`transition-transform ${v.open ? "rotate-180" : ""}`} />
+                          {v.open ? "Hide bills" : "Bill by bill"}
+                        </button>
+                        <GroupButton eligible={v.eligible} onClick={v.editAll} />
+                      </div>
+                      {v.open &&
+                        g.bills.map((b) => (
+                          <BillCard key={b.id} b={b} own={isOwn(b)} onEdit={() => setEditing([b.id])} nested />
+                        ))}
                     </div>
-                    {b.assignment ? <AssignmentCell a={b.assignment} /> : <StaffDueCell bill={b} />}
-                    <div className="flex justify-end">
-                      <Actions bill={b} ownBill={isOwn(b)} onEdit={() => setEditing(b.id)} />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
         </>
       )}
 
-      {editingBill && (
+      {editingBills.length > 0 && (
         <DetailsForm
-          bill={editingBill}
+          bills={editingBills}
           staff={data.staff}
           today={data.today}
           maxDueDate={data.maxDueDate}

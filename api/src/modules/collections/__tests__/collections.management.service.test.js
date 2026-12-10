@@ -170,3 +170,56 @@ describe("release and contact", () => {
     await expect(service.suggestContact(BILL, manager)).resolves.toEqual({ contact: null });
   });
 });
+
+describe("a customer's bills together", () => {
+  const B2 = "66666666-6666-4666-8666-666666666666";
+  beforeEach(() => {
+    repo.getBills.mockResolvedValue([bill(), bill({ id: B2, invoice_number: "FWCD34", payable_amount: "700" })]);
+    repo.saveAssignments.mockResolvedValue([
+      { id: "a1", bill_id: BILL, created: true },
+      { id: "a2", bill_id: B2, created: false },
+    ]);
+  });
+
+  it("groups by profile, then typed name, else the bill alone", () => {
+    const { customerOf } = service._internal;
+    expect(customerOf(bill({ profile_id: CUST, profile_name: "Steve" }))).toEqual({ key: `p:${CUST}`, profileId: CUST, name: "Steve" });
+    expect(customerOf(bill({ profile_id: null, customer_name: " DJ Mo " }))).toEqual({ key: "n:dj mo", profileId: null, name: "DJ Mo" });
+    expect(customerOf(bill({ profile_id: null, customer_name: "" })).key).toBe(`b:${BILL}`);
+  });
+
+  it("saves one set of details on every bill and audits each", async () => {
+    const out = await service.assignMany({ billIds: [BILL, B2, BILL], ...body() }, owner);
+    expect(repo.getBills).toHaveBeenCalledWith([BILL, B2]);
+    const saved = repo.saveAssignments.mock.calls[0][0];
+    expect(saved.map((s) => s.billId)).toEqual([BILL, B2]);
+    expect(saved[1]).toMatchObject({ responsibleName: "Meshack", remarks: "Pays on Friday", dueDate: "2026-12-12", by: OWNER });
+    expect(auditRepo.log.mock.calls.map((c) => c[0].action)).toEqual(["COLLECTION_ASSIGNED", "COLLECTION_ASSIGNMENT_UPDATED"]);
+    expect(auditRepo.log.mock.calls[0][0].metadata).toMatchObject({ group_size: 2 });
+    expect(repo.fillCustomerPhone).toHaveBeenCalledTimes(1); // one customer
+    expect(out).toHaveLength(2);
+  });
+
+  it("saves nothing when any bill is refused", async () => {
+    repo.getBills.mockResolvedValue([bill(), bill({ id: B2, invoice_number: "FWCD34", status: "completed", payable_amount: "0" })]);
+    await expect(service.assignMany({ billIds: [BILL, B2], ...body() }, owner)).rejects.toThrow("COLLECTION_BILL_NOT_OWED");
+
+    repo.getBills.mockResolvedValue([bill(), bill({ id: B2, owner_id: MANAGER })]);
+    await expect(service.assignMany({ billIds: [BILL, B2], ...body() }, manager)).rejects.toThrow("COLLECTION_OWN_BILL");
+
+    repo.getBills.mockResolvedValue([bill()]);
+    await expect(service.assignMany({ billIds: [BILL, B2], ...body() }, owner)).rejects.toThrow("BILL_NOT_FOUND");
+
+    repo.getBills.mockResolvedValue([bill(), bill({ id: B2 })]);
+    await expect(service.assignMany({ billIds: [BILL, B2], ...body({ remarks: "" }) }, owner)).rejects.toThrow(
+      "COLLECTION_REMARKS_REQUIRED",
+    );
+    expect(repo.saveAssignments).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty or oversized list", async () => {
+    await expect(service.assignMany({ billIds: [], ...body() }, owner)).rejects.toThrow("BILL_NOT_FOUND");
+    const many = Array.from({ length: 51 }, (_, i) => `66666666-6666-4666-8666-${String(i).padStart(12, "0")}`);
+    await expect(service.assignMany({ billIds: many, ...body() }, owner)).rejects.toThrow("COLLECTION_TOO_MANY_BILLS");
+  });
+});

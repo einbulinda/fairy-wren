@@ -103,6 +103,12 @@ export const saveCollectionDetails = async ({ billId, ...body }) => {
   return data.data;
 };
 
+/** PUT /collections/management/bills { billIds, ...details }: one set of details for several bills */
+export const saveGroupCollectionDetails = async (body) => {
+  const { data } = await api.put("/collections/management/bills", body);
+  return data.data;
+};
+
 /** POST /collections/management/bills/:id/release { note? }: back to the staff member's checkpoint */
 export const releaseCollection = async ({ billId, note }) => {
   const { data } = await api.post(`/collections/management/bills/${billId}/release`, { note });

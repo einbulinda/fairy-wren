@@ -6,6 +6,7 @@ import {
   fetchSuggestedContact,
   releaseCollection,
   saveCollectionDetails,
+  saveGroupCollectionDetails,
 } from "@/services/collections.service";
 
 /** Owners and admins, or the "Manage Collections" permission. */
@@ -33,12 +34,15 @@ const useRefresh = () => {
   };
 };
 
+/** One bill ({ billId, ...details }) or several ({ billIds, ...details }). */
 export const useSaveCollectionDetails = () => {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: saveCollectionDetails,
-    onSuccess: (b) => {
-      toast.success(`${b.invoiceNumber}: collection details saved`);
+    mutationFn: (v) => (v.billIds ? saveGroupCollectionDetails(v) : saveCollectionDetails(v)),
+    onSuccess: (r) => {
+      toast.success(
+        Array.isArray(r) ? `Collection details saved on ${r.length} bills` : `${r.invoiceNumber}: collection details saved`,
+      );
       refresh();
     },
     onError: (err) => toast.error(apiErrorMessage(err, "Could not save the collection details")),

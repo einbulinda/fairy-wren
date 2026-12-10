@@ -39,6 +39,14 @@ exports.assignCollection = async (req, res, next) => {
   }
 };
 
+exports.assignCollections = async (req, res, next) => {
+  try {
+    respond(res, 200, await management.assignMany(req.body, buildContext(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.releaseCollection = async (req, res, next) => {
   try {
     respond(res, 200, await management.release(req.params.id, req.body, buildContext(req)));

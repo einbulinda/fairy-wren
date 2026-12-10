@@ -15,6 +15,7 @@ router.post("/checkpoint", controller.submit);
 // checked by the service.
 router.get("/management", controller.listManagement);
 router.get("/management/bills/:id/contact", controller.suggestContact);
+router.put("/management/bills", controller.assignCollections); // { billIds, ...details }: a customer's bills together
 router.put("/management/bills/:id", controller.assignCollection);
 router.post("/management/bills/:id/release", controller.releaseCollection);
 

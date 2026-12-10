@@ -68,6 +68,7 @@ const ERROR_MAP = {
   COLLECTION_BILL_NOT_OWED: { status: 409, message: "This bill no longer owes anything" },
   COLLECTION_RESPONSIBLE_REQUIRED: { status: 400, message: "Say who is responsible for collecting it" },
   COLLECTION_REMARKS_REQUIRED: { status: 400, message: "Add remarks: what was agreed, or what is being done" },
+  COLLECTION_TOO_MANY_BILLS: { status: 400, message: "Too many bills at once" },
   COLLECTION_ASSIGNMENT_NOT_FOUND: { status: 404, message: "Management is not handling this bill" },
   BAD_DEBT_REASON_REQUIRED: { status: 400, message: "Say why this bill can't be collected" },
   BAD_DEBT_NOT_OPEN: { status: 409, message: "Only open bills can be written off" },
