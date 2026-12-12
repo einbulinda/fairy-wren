@@ -83,7 +83,7 @@ const ComposeModal = ({
   defaultBody = "",
   draftUid = null,
   isReply = false,
-  mailbox = "admin",
+  mailbox = "info",
 }) => {
   const qc = useQueryClient();
   const [form, setForm] = useState(() => {
@@ -370,7 +370,7 @@ const ComposeModal = ({
 const MessageDetail = ({
   uid,
   folder,
-  mailbox = "admin",
+  mailbox = "info",
   onBack,
   onDelete,
 }) => {
@@ -634,7 +634,7 @@ const MessageList = ({
   folder,
   showTo = false,
   emptyText = "No messages",
-  mailbox = "admin",
+  mailbox = "info",
 }) => {
   const qc = useQueryClient();
   const [page, setPage] = useState(1);
@@ -781,7 +781,7 @@ const TABS = [
 
 const MailPage = () => {
   const [activeTab, setActiveTab] = useState("inbox");
-  const [mailbox, setMailbox] = useState("admin");
+  const [mailbox, setMailbox] = useState("info");
   const [composing, setComposing] = useState(false);
   const [mbDropOpen, setMbDropOpen] = useState(false);
 

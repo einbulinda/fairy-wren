@@ -16,7 +16,7 @@ const buildMime = (options) =>
 
 // ── Generic folder listing ────────────────────────────────────────────────
 
-const listFolder = async (folder, { page = 1, limit = 50, mailbox = "admin" } = {}) => {
+const listFolder = async (folder, { page = 1, limit = 50, mailbox = "info" } = {}) => {
   const client = mkClient(mailbox);
   await client.connect();
   try {
@@ -66,7 +66,7 @@ exports.listInbox  = (opts) => listFolder("INBOX",  opts);
 exports.listSent   = (opts) => listFolder("Sent",   opts);
 exports.listDrafts = (opts) => listFolder("Drafts", opts);
 
-exports.getMessage = async (uid, folder = "INBOX", mailbox = "admin") => {
+exports.getMessage = async (uid, folder = "INBOX", mailbox = "info") => {
   const client = mkClient(mailbox);
   await client.connect();
   try {
@@ -104,7 +104,7 @@ exports.getMessage = async (uid, folder = "INBOX", mailbox = "admin") => {
   }
 };
 
-exports.setRead = async (uid, seen, folder = "INBOX", mailbox = "admin") => {
+exports.setRead = async (uid, seen, folder = "INBOX", mailbox = "info") => {
   const client = mkClient(mailbox);
   await client.connect();
   try {
@@ -119,7 +119,7 @@ exports.setRead = async (uid, seen, folder = "INBOX", mailbox = "admin") => {
   }
 };
 
-exports.deleteMessage = async (uid, folder = "INBOX", mailbox = "admin") => {
+exports.deleteMessage = async (uid, folder = "INBOX", mailbox = "info") => {
   const client = mkClient(mailbox);
   await client.connect();
   try {
@@ -130,7 +130,7 @@ exports.deleteMessage = async (uid, folder = "INBOX", mailbox = "admin") => {
   }
 };
 
-exports.appendSent = async (mailOptions, mailbox = "admin") => {
+exports.appendSent = async (mailOptions, mailbox = "info") => {
   const cfg = getConfig(mailbox);
   const client = mkClient(mailbox);
   await client.connect();
@@ -145,7 +145,7 @@ exports.appendSent = async (mailOptions, mailbox = "admin") => {
   }
 };
 
-exports.getAttachment = async (uid, index, folder = "INBOX", mailbox = "admin") => {
+exports.getAttachment = async (uid, index, folder = "INBOX", mailbox = "info") => {
   const client = mkClient(mailbox);
   await client.connect();
   try {
@@ -165,7 +165,7 @@ exports.getAttachment = async (uid, index, folder = "INBOX", mailbox = "admin") 
   }
 };
 
-exports.saveDraft = async ({ uid, to, cc, subject, text, mailbox = "admin" }) => {
+exports.saveDraft = async ({ uid, to, cc, subject, text, mailbox = "info" }) => {
   const cfg = getConfig(mailbox);
   const client = mkClient(mailbox);
   await client.connect();

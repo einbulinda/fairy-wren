@@ -2,7 +2,7 @@ const nodemailer = require("nodemailer");
 const getConfig = require("./mail.config");
 const { appendSent } = require("./mail.imap");
 
-exports.sendMail = async ({ to, cc, subject, text, html, replyTo, attachments = [], mailbox = "admin" }) => {
+exports.sendMail = async ({ to, cc, subject, text, html, replyTo, attachments = [], mailbox = "info" }) => {
   const cfg = getConfig(mailbox);
   const transporter = nodemailer.createTransport(cfg.smtp);
   const info = await transporter.sendMail({

@@ -2,14 +2,14 @@
  * Email to the business Owners (collection checkpoint notifications).
  *
  * Recipients: every active user with role "owner" and an email address
- * (ERP → User Management). Sent from the admin@ mailbox, so a copy lands in
+ * (ERP → User Management). Sent from the info@ mailbox, so a copy lands in
  * its Sent folder as a record of every alert.
  */
 const pool = require("../config/db");
 const smtp = require("../modules/mail/mail.smtp");
 const logger = require("./logger");
 
-const MAILBOX = "admin";
+const MAILBOX = "info";
 
 /** { withEmail: [{id,name,email}], withoutEmail: [{id,name}] } for active Owners. */
 async function ownerRecipients() {

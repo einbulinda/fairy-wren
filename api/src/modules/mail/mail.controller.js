@@ -1,11 +1,11 @@
 const imap = require("./mail.imap");
 const smtp = require("./mail.smtp");
 const { respond } = require("../../utils/common");
-const { MAILBOXES } = require("./mail.config");
+const { MAILBOXES, DEFAULT_MAILBOX } = require("./mail.config");
 
 const mb = (req) => {
-  const id = req.query.mailbox || req.body?.mailbox || "admin";
-  return MAILBOXES[id] ? id : "admin";
+  const id = req.query.mailbox || req.body?.mailbox || DEFAULT_MAILBOX;
+  return MAILBOXES[id] ? id : DEFAULT_MAILBOX;
 };
 
 exports.listMailboxes = (_req, res) => {

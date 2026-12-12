@@ -28,6 +28,9 @@ jobs:
           rsync -avzr --delete \
             --exclude="node_modules" \
             --exclude=".env" \
+            --exclude="/uploads" \
+            --exclude="/logs" \
+            --exclude="/keys" \
             api/ \
             ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}:/var/www/fairywren-api
 
