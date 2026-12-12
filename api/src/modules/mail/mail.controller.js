@@ -1,5 +1,6 @@
 const imap = require("./mail.imap");
 const smtp = require("./mail.smtp");
+const { getUnread, clearUnread } = require("./mail.unread");
 const { respond } = require("../../utils/common");
 const { MAILBOXES, DEFAULT_MAILBOX } = require("./mail.config");
 
@@ -18,6 +19,15 @@ exports.listInbox = async (req, res, next) => {
     const data = await imap.listInbox({ page: Math.max(1, +req.query.page || 1), limit: Math.min(100, +req.query.limit || 50), mailbox: mb(req) });
     res.set("Cache-Control", "private, max-age=10");
     respond(res, 200, data);
+  } catch (err) { next(err); }
+};
+
+/** GET /mail/unread-count → { unread } for the header badge. */
+exports.unreadCount = async (req, res, next) => {
+  try {
+    const unread = await getUnread(mb(req));
+    res.set("Cache-Control", "no-store");
+    respond(res, 200, { unread });
   } catch (err) { next(err); }
 };
 
@@ -43,6 +53,7 @@ exports.getMessage = async (req, res, next) => {
     const folder = req.query.folder || "INBOX";
     if (!uid) return res.status(400).json({ success: false, message: "Invalid UID" });
     const msg = await imap.getMessage(uid, folder, mb(req));
+    clearUnread(mb(req)); // opening a message marks it read
     if (!msg) return res.status(404).json({ success: false, message: "Message not found" });
     respond(res, 200, msg);
   } catch (err) { next(err); }
@@ -53,6 +64,7 @@ exports.setRead = async (req, res, next) => {
     const uid = parseInt(req.params.uid);
     const seen = req.body.seen !== false;
     await imap.setRead(uid, seen, "INBOX", mb(req));
+    clearUnread(mb(req));
     res.status(204).send();
   } catch (err) { next(err); }
 };
@@ -62,6 +74,7 @@ exports.deleteMessage = async (req, res, next) => {
     const uid = parseInt(req.params.uid);
     const folder = req.query.folder || "INBOX";
     await imap.deleteMessage(uid, folder, mb(req));
+    clearUnread(mb(req));
     res.status(204).send();
   } catch (err) { next(err); }
 };

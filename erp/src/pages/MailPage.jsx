@@ -386,6 +386,7 @@ const MessageDetail = ({
   useEffect(() => {
     if (msg && folder === "INBOX") {
       qc.invalidateQueries({ queryKey: ["mail-inbox"] });
+      qc.invalidateQueries({ queryKey: ["mail-unread"] });
     }
   }, [msg, folder, mailbox, qc]);
 
@@ -400,6 +401,7 @@ const MessageDetail = ({
               ? ["mail-drafts"]
               : ["mail-inbox"],
       });
+      qc.invalidateQueries({ queryKey: ["mail-unread"] });
       if (folder === "Drafts") localStorage.removeItem(DRAFT_KEY);
       toast.success("Message deleted");
       onDelete();
@@ -411,6 +413,7 @@ const MessageDetail = ({
     mutationFn: () => markRead(uid, false, mailbox),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["mail-inbox"] });
+      qc.invalidateQueries({ queryKey: ["mail-unread"] });
       onBack();
     },
   });

@@ -5,6 +5,12 @@ export const fetchMailboxes = async () => {
   return data.data ?? data;
 };
 
+/** Unread messages in the inbox, for the header badge. */
+export const fetchUnreadCount = async () => {
+  const { data } = await api.get("/mail/unread-count");
+  return data.data?.unread ?? 0;
+};
+
 export const fetchInbox  = async (params = {}) => { const { data } = await api.get("/mail/inbox",  { params }); return data.data ?? data; };
 export const fetchSent   = async (params = {}) => { const { data } = await api.get("/mail/sent",   { params }); return data.data ?? data; };
 export const fetchDrafts = async (params = {}) => { const { data } = await api.get("/mail/drafts", { params }); return data.data ?? data; };

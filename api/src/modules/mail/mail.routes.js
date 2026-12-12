@@ -11,6 +11,7 @@ const router = express.Router();
 
 // Named routes — must be before /:uid
 router.get("/mailboxes", controller.listMailboxes);
+router.get("/unread-count", controller.unreadCount);
 router.get("/inbox",  controller.listInbox);
 router.get("/sent",   controller.listSent);
 router.get("/drafts", controller.listDrafts);

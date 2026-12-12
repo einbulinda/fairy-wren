@@ -66,6 +66,18 @@ exports.listInbox  = (opts) => listFolder("INBOX",  opts);
 exports.listSent   = (opts) => listFolder("Sent",   opts);
 exports.listDrafts = (opts) => listFolder("Drafts", opts);
 
+/** Unread messages in the inbox, without opening it or listing messages. */
+exports.countUnread = async (mailbox = "info") => {
+  const client = mkClient(mailbox);
+  await client.connect();
+  try {
+    const status = await client.status("INBOX", { unseen: true });
+    return status.unseen || 0;
+  } finally {
+    await client.logout();
+  }
+};
+
 exports.getMessage = async (uid, folder = "INBOX", mailbox = "info") => {
   const client = mkClient(mailbox);
   await client.connect();

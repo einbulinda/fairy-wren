@@ -10,11 +10,13 @@ import { useAwaitingPayments } from "@/hooks/useAwaitingPayments";
 import { useLowStockAlerts } from "@/hooks/useLowStockAlerts";
 import { usePendingReceipts } from "@/hooks/useInventory";
 import { usePendingExchanges } from "@/hooks/useExchanges";
-import { canSeeApprovals } from "@/hooks/useApprovalCounts";
+import { canSeeApprovals, useApprovalCounts } from "@/hooks/useApprovalCounts";
+import { useUnreadMail } from "@/hooks/useUnreadMail";
 import {
   Menu,
   Search,
   Bell,
+  Mail,
   ChevronDown,
   LogOut,
   User,
@@ -29,6 +31,25 @@ import {
   PackagePlus,
 } from "lucide-react";
 
+/** Header icon that opens a page, with a count badge. */
+const HeaderLink = ({ icon, label, count, badgeCls, onClick }) => (
+  <button
+    onClick={onClick}
+    className="relative p-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800 transition-colors"
+    title={label}
+    aria-label={label}
+  >
+    {icon}
+    {count > 0 && (
+      <span
+        className={`absolute -top-0.5 -right-0.5 min-w-4.5 h-4.5 flex items-center justify-center text-[10px] font-bold rounded-full px-1 ${badgeCls}`}
+      >
+        {count > 99 ? "99+" : count}
+      </span>
+    )}
+  </button>
+);
+
 const Header = ({ title, onMenuClick }) => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -40,6 +61,8 @@ const Header = ({ title, onMenuClick }) => {
   const { lowStockAlerts } = useLowStockAlerts();
   // Only approvers can list these (the API refuses everyone else)
   const isApprover = canSeeApprovals(user?.role);
+  const { total: approvalsWaiting } = useApprovalCounts();
+  const unreadMail = useUnreadMail();
   const { data: pendingReceipts = [] } = usePendingReceipts({ enabled: isApprover });
   const { data: pendingExchanges = [] } = usePendingExchanges({ enabled: isApprover });
 
@@ -80,18 +103,18 @@ const Header = ({ title, onMenuClick }) => {
     <header className="h-16 bg-surface-900/95 backdrop-blur-sm border-b border-surface-700 sticky top-0 z-20">
       <div className="h-full px-4 lg:px-6 flex items-center justify-between">
         {/* Left: hamburger + title */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onMenuClick}
             className="lg:hidden p-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800"
           >
             <Menu size={20} />
           </button>
-          <h2 className="text-base font-semibold text-white">{title}</h2>
+          <h2 className="text-base font-semibold text-white truncate">{title}</h2>
         </div>
 
-        {/* Right: search, theme, notifications, user */}
-        <div className="flex items-center gap-2">
+        {/* Right: search, mail, approvals, theme, notifications, user */}
+        <div className="flex items-center gap-0.5 sm:gap-2 shrink-0">
           {/* Search */}
           <div className="hidden md:flex items-center bg-surface-800 rounded-lg px-3 py-1.5 border border-surface-700">
             <Search size={16} className="text-surface-400 mr-2" />
@@ -101,6 +124,26 @@ const Header = ({ title, onMenuClick }) => {
               className="bg-transparent text-sm text-surface-200 placeholder:text-surface-500 focus:outline-none w-48"
             />
           </div>
+
+          {/* Unread mail */}
+          <HeaderLink
+            icon={<Mail size={19} />}
+            label={unreadMail > 0 ? `Mail: ${unreadMail} unread` : "Mail"}
+            count={unreadMail}
+            badgeCls="bg-danger text-white"
+            onClick={() => navigate("/mail")}
+          />
+
+          {/* Everything waiting on the Approvals page (same count as the sidebar) */}
+          {isApprover && (
+            <HeaderLink
+              icon={<ClipboardCheck size={19} />}
+              label={approvalsWaiting > 0 ? `Approvals: ${approvalsWaiting} pending` : "Approvals"}
+              count={approvalsWaiting}
+              badgeCls="bg-amber-500 text-black"
+              onClick={() => navigate("/approvals")}
+            />
+          )}
 
           {/* Theme Toggle */}
           <button
