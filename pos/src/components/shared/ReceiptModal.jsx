@@ -3,11 +3,13 @@ import { calculateBillTotals } from "../../utils/calculations";
 import { RECEIPT_LOGO_BASE64 } from "../../utils/receiptAssets";
 import { printReceipt, titleCase, formatCurrency } from "../../utils/common";
 import { paybillAccount } from "../../utils/mpesa";
+import { useReceiptMessage } from "../../hooks/useReceiptMessage";
 
 const ReceiptModal = ({ bill, onClose }) => {
   const totals = calculateBillTotals(bill);
   const invoiceNumber = bill.invoice_number || "";
   const account = paybillAccount(invoiceNumber);
+  const footerMessage = useReceiptMessage();
 
   // Render receipt content function to avoid duplication
   const renderReceiptContent = ({ showLogo = true } = {}) => (
@@ -156,7 +158,9 @@ const ReceiptModal = ({ bill, onClose }) => {
         <div className="thermal-divider">
           ----------------------------------------
         </div>
-        <div className="thermal-thanks">Thank you for your visit!</div>
+        <div className="thermal-thanks" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
+          {footerMessage}
+        </div>
         <div className="thermal-thanks-sub">Please come again!</div>
         <div style={{ fontStyle: "italic", marginTop: "4px", fontSize: "9px" }}>This is not a Tax Invoice</div>
       </div>
@@ -345,8 +349,8 @@ const ReceiptModal = ({ bill, onClose }) => {
                   <div>PayBill: 522533</div>
                   <div>Account: {account}</div>
                 </div>
-                <div className="text-xs text-gray-400 pt-2">
-                  Thank you for your visit!
+                <div className="text-xs text-gray-400 pt-2 whitespace-pre-line wrap-anywhere">
+                  {footerMessage}
                 </div>
                 <div className="text-xs text-pink-400 font-semibold">
                   Please come again!

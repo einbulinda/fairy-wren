@@ -2,6 +2,8 @@ const repo = require("./settings.repository");
 
 /* Collection checkpoint policy (see migration 20261202_002). */
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(new Date(`${v}T00:00:00Z`).getTime());
+// Nairobi wall-clock time, as a datetime-local input sends it
+const isDateTime = (v) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) && isDate(v.slice(0, 10)) && isTime(v.slice(11));
 const isTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const intBetween = (lo, hi) => (v) => /^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi;
 
@@ -15,6 +17,10 @@ const POLICY_CHECKS = {
   collection_checkpoint_mode: (v) => ["off", "record", "enforce"].includes(v),
   // Empty: the trial (record mode) has no end date
   collection_trial_end_date: (v) => v === "" || isDate(v),
+  // Special receipt footer message; empty: the POS prints its default
+  receipt_message: (v) => v.length <= 200,
+  receipt_message_from: (v) => v === "" || isDateTime(v),
+  receipt_message_to: (v) => v === "" || isDateTime(v),
 };
 const POLICY_HINTS = {
   collection_cutoff_date: "Cut-off date must be a date (YYYY-MM-DD)",
@@ -25,6 +31,9 @@ const POLICY_HINTS = {
   default_credit_limit: "Default credit limit must be KSh 0 or more",
   collection_checkpoint_mode: "Checkpoint mode must be off, record or enforce",
   collection_trial_end_date: "Trial end date must be a date (YYYY-MM-DD) or empty",
+  receipt_message: "Receipt message must be 200 characters or fewer",
+  receipt_message_from: "Receipt message start must be a date and time, or empty",
+  receipt_message_to: "Receipt message end must be a date and time, or empty",
 };
 
 exports.getSettings = async () => {
@@ -64,6 +73,15 @@ exports.updateSettings = async (payload) => {
     if (!(merged.business_day_start > merged.business_day_end)) {
       const err = new Error("INVALID_SETTINGS_DATA");
       err.details = ["The business day starts after it ends, e.g. 09:00 to 05:00 the next morning"];
+      throw err;
+    }
+  }
+
+  if (entries.some((e) => e.key === "receipt_message_from" || e.key === "receipt_message_to")) {
+    const { receipt_message_from: from, receipt_message_to: to } = merged;
+    if (from && to && from >= to) {
+      const err = new Error("INVALID_SETTINGS_DATA");
+      err.details = ["The receipt message must end after it starts"];
       throw err;
     }
   }

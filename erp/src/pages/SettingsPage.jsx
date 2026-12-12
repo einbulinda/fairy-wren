@@ -337,10 +337,71 @@ const OrganisationTab = () => {
         </div>
       </div>
 
+      <ReceiptMessageSection form={form} onChange={handleChange} />
+
       <CollectionPolicySection form={form} onChange={handleChange} />
     </div>
   );
 };
+
+const RECEIPT_MESSAGE_DEFAULT = "Thank you for your visit!";
+const RECEIPT_MESSAGE_MAX = 200;
+
+/** What receipts print now, for the values in the form (Nairobi time). */
+const receiptMessageStatus = ({ receipt_message: message, receipt_message_from: from, receipt_message_to: to }) => {
+  if (!message?.trim()) return `No special message: receipts print "${RECEIPT_MESSAGE_DEFAULT}"`;
+  if (from && to && from >= to) return "The end must be after the start.";
+  const now = new Date().toLocaleString("sv-SE", { timeZone: "Africa/Nairobi" }).slice(0, 16).replace(" ", "T");
+  const show = (v) => v.replace("T", " ");
+  if (to && now > to) return `Ended ${show(to)}: receipts print "${RECEIPT_MESSAGE_DEFAULT}"`;
+  if (from && now < from) return `Starts ${show(from)}. Until then receipts print "${RECEIPT_MESSAGE_DEFAULT}"`;
+  return `Once saved, prints on receipts now${to ? `, until ${show(to)}` : ", with no end date"}.`;
+};
+
+/** Special footer message on POS receipts for a period. Saved with the rest of the form. */
+const ReceiptMessageSection = ({ form, onChange }) => (
+  <div className="mt-6 pt-6 border-t border-surface-700">
+    <h3 className="text-sm font-semibold text-surface-200 mb-1">Receipt message</h3>
+    <p className="text-xs text-surface-400 mb-4">
+      A special message at the bottom of customer receipts, in place of &quot;{RECEIPT_MESSAGE_DEFAULT}&quot;, for the
+      period you set.
+    </p>
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="md:col-span-2">
+        <label htmlFor="receipt_message" className={labelCls}>Message</label>
+        <textarea
+          id="receipt_message"
+          rows={3}
+          maxLength={RECEIPT_MESSAGE_MAX}
+          className={inputCls}
+          placeholder="e.g. Merry Christmas! Join us on Boxing Day for live music."
+          value={form.receipt_message ?? ""}
+          onChange={(e) => onChange("receipt_message", e.target.value)}
+        />
+        <p className="text-xs text-surface-500 mt-1">
+          {(form.receipt_message ?? "").length}/{RECEIPT_MESSAGE_MAX} characters
+        </p>
+      </div>
+      {[
+        ["receipt_message_from", "From (Nairobi time, EAT)", "Empty: starts as soon as it is saved."],
+        ["receipt_message_to", "To (Nairobi time, EAT)", "Empty: no end date."],
+      ].map(([key, label, hint]) => (
+        <div key={key}>
+          <label htmlFor={key} className={labelCls}>{label}</label>
+          <input
+            id={key}
+            type="datetime-local"
+            className={inputCls}
+            value={form[key] ?? ""}
+            onChange={(e) => onChange(key, e.target.value)}
+          />
+          <p className="text-xs text-surface-500 mt-1">{hint}</p>
+        </div>
+      ))}
+    </div>
+    <p className="text-xs text-surface-300 mt-3">{receiptMessageStatus(form)}</p>
+  </div>
+);
 
 /**
  * Daily collection checkpoint policy and who gets its notifications.
@@ -460,7 +521,7 @@ const CollectionPolicySection = ({ form, onChange }) => {
         <div>
           <h3 className="text-sm font-semibold text-surface-200 mb-1">Notifications</h3>
           <p className="text-xs text-surface-400 mb-3">
-            Approval and collection alerts are emailed from admin@ to every Owner with an email address.
+            Approval and collection alerts are emailed from info@ to every Owner with an email address.
           </p>
           <div className="rounded-xl border border-surface-700 bg-surface-800/50 p-4 space-y-2 text-sm">
             {(recipients?.withEmail || []).map((o) => (
