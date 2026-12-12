@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/hooks/useAuth";
+import { canManageMail } from "@/hooks/useUnreadMail";
 import toast from "react-hot-toast";
 import {
   RefreshCw,
@@ -782,7 +784,7 @@ const TABS = [
   },
 ];
 
-const MailPage = () => {
+const Mailbox = () => {
   const [activeTab, setActiveTab] = useState("inbox");
   const [mailbox, setMailbox] = useState("info");
   const [composing, setComposing] = useState(false);
@@ -896,6 +898,18 @@ const MailPage = () => {
       )}
     </div>
   );
+};
+
+const MailPage = () => {
+  const { user } = useAuth();
+  if (!canManageMail(user)) {
+    return (
+      <p className="p-6 text-sm text-surface-400">
+        You need the &quot;Manage Mail&quot; permission to open the mailbox. An Owner can grant it to your role.
+      </p>
+    );
+  }
+  return <Mailbox />;
 };
 
 export default MailPage;

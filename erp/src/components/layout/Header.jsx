@@ -11,7 +11,7 @@ import { useLowStockAlerts } from "@/hooks/useLowStockAlerts";
 import { usePendingReceipts } from "@/hooks/useInventory";
 import { usePendingExchanges } from "@/hooks/useExchanges";
 import { canSeeApprovals, useApprovalCounts } from "@/hooks/useApprovalCounts";
-import { useUnreadMail } from "@/hooks/useUnreadMail";
+import { canManageMail, useUnreadMail } from "@/hooks/useUnreadMail";
 import {
   Menu,
   Search,
@@ -62,7 +62,8 @@ const Header = ({ title, onMenuClick }) => {
   // Only approvers can list these (the API refuses everyone else)
   const isApprover = canSeeApprovals(user?.role);
   const { total: approvalsWaiting } = useApprovalCounts();
-  const unreadMail = useUnreadMail();
+  const canMail = canManageMail(user);
+  const unreadMail = useUnreadMail(canMail);
   const { data: pendingReceipts = [] } = usePendingReceipts({ enabled: isApprover });
   const { data: pendingExchanges = [] } = usePendingExchanges({ enabled: isApprover });
 
@@ -126,13 +127,15 @@ const Header = ({ title, onMenuClick }) => {
           </div>
 
           {/* Unread mail */}
-          <HeaderLink
-            icon={<Mail size={19} />}
-            label={unreadMail > 0 ? `Mail: ${unreadMail} unread` : "Mail"}
-            count={unreadMail}
-            badgeCls="bg-danger text-white"
-            onClick={() => navigate("/mail")}
-          />
+          {canMail && (
+            <HeaderLink
+              icon={<Mail size={19} />}
+              label={unreadMail > 0 ? `Mail: ${unreadMail} unread` : "Mail"}
+              count={unreadMail}
+              badgeCls="bg-danger text-white"
+              onClick={() => navigate("/mail")}
+            />
+          )}
 
           {/* Everything waiting on the Approvals page (same count as the sidebar) */}
           {isApprover && (

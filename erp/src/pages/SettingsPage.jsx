@@ -207,6 +207,11 @@ const CAPABILITIES = [
     label: "Manage Collections",
     description: "ERP → Collections: takes over collecting open bills (responsible party, customer contact, remarks, due date). Those bills leave the staff member's POS checkpoint. Not on their own bills.",
   },
+  {
+    key: "manage_mail",
+    label: "Manage Mail",
+    description: "ERP → Mail: reads, sends and deletes messages in the info@ mailbox, with the unread count in the header",
+  },
 ];
 
 const formatCurrency = (value) =>

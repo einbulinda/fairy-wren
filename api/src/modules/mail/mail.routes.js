@@ -1,6 +1,7 @@
 const express = require("express");
 const multer = require("multer");
 const controller = require("./mail.controller");
+const { requirePermission } = require("../../middleware/rbac.middleware");
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -8,6 +9,9 @@ const upload = multer({
 });
 
 const router = express.Router();
+
+// The whole mailbox: Owners, admins or a role with "Manage Mail"
+router.use(requirePermission("manage_mail"));
 
 // Named routes — must be before /:uid
 router.get("/mailboxes", controller.listMailboxes);

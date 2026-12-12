@@ -76,7 +76,7 @@ const navSections = [
       { to: "/settings", icon: Settings, label: "Settings" },
       { to: "/audit", icon: Shield, label: "Audit Trail" },
       { to: "/system-logs", icon: ScrollText, label: "System Logs" },
-      { to: "/mail", icon: MailOpen, label: "Mail" },
+      { to: "/mail", icon: MailOpen, label: "Mail", permission: "manage_mail" },
       { to: "/help", icon: LifeBuoy, label: "Help Desk" },
     ],
   },
